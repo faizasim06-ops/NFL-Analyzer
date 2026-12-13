@@ -59,6 +59,14 @@ def align_to(G: np.ndarray, anchor: np.ndarray, probe: np.ndarray, cfg: FieldCfg
     return _norm(best), best_err
 
 
+def _camera_still(ref: dict[int, np.ndarray], f: int, k: int, probe: np.ndarray, max_px: float) -> bool:
+    """True if the probe points moved less than ``max_px`` (median) in the image between frames k and f."""
+    eye = np.eye(3)
+    a = project(np.linalg.inv(ref.get(f, eye)), probe)
+    b = project(np.linalg.inv(ref.get(k, eye)), probe)
+    return float(np.median(np.linalg.norm(a - b, axis=1))) <= max_px
+
+
 def smooth_segment(
     keys: pd.DataFrame, ref: dict[int, np.ndarray], frames: np.ndarray, times: list[float], probe: np.ndarray,
     cfg: FieldCfg,
@@ -75,19 +83,22 @@ def smooth_segment(
     if len(good) < t.min_keyframes:
         return pd.DataFrame(columns=out_cols)
 
-    Gs, kf, kq = [], [], []
-    anchor = None
+    raw, kf, kq = [], [], []
     for r in good.itertuples():
         Hk = np.array([getattr(r, c) for c in H_COLS]).reshape(3, 3)
         Rk = ref.get(int(r.frame), np.eye(3))
-        G = _norm(Hk @ np.linalg.inv(Rk))
-        if anchor is None:
-            anchor = G
-        else:
-            G, _ = align_to(G, anchor, probe, cfg)
-        Gs.append(G)
+        raw.append(_norm(Hk @ np.linalg.inv(Rk)))
         kf.append(int(r.frame))
         kq.append(float(r.quality))
+    # Anchor: the keyframe the most others agree with (after the allowed x shift / mirror), so one
+    # mislabelled fit at the start of a segment can't drag the rest along.
+    best_i, best_score = 0, -1.0
+    for i, A in enumerate(raw):
+        score = sum(q for G, q in zip(raw, kq, strict=True) if align_to(G, A, probe, cfg)[1] <= t.outlier_yd)
+        if score > best_score:
+            best_i, best_score = i, score
+    anchor = raw[best_i]
+    Gs = [align_to(G, anchor, probe, cfg)[0] for G in raw]
     Gs, kf, kq = np.array(Gs), np.array(kf), np.array(kq)
 
     # Outliers: a keyframe whose probe projection is far from the median of all keyframes.
@@ -107,14 +118,20 @@ def smooth_segment(
     for f in frames:
         ft = times[int(f)]
         d = np.abs(kt - ft)
+        limit = t.max_hold_s
         if d.min() > t.max_hold_s:
-            continue
+            # A still camera (pre-snap, players set) keeps its registration much longer:
+            # the field hasn't moved in the image, so the last good fit is still right.
+            k = int(np.argmin(d))
+            if d.min() > t.still_hold_s or not _camera_still(ref, int(f), int(kf[k]), probe, t.still_px):
+                continue
+            limit = t.still_hold_s
         # Hold only within the keyframes' span plus max_hold_s on either side.
         w = kq * np.exp(-0.5 * (d / sigma) ** 2)
         if w.sum() < 1e-9:
             w = (d == d.min()).astype(float)
         G = _norm((Gs * w[:, None, None]).sum(0) / w.sum())
-        q = float(np.average(kq, weights=w)) * (1.0 - t.hold_decay * d.min() / t.max_hold_s)
+        q = float(np.average(kq, weights=w)) * (1.0 - t.hold_decay * min(1.0, d.min() / limit))
         H = _norm(G @ ref.get(int(f), np.eye(3)))
         rows.append([int(f), round(q, 3), bool(d.min() == 0), *H.reshape(-1).tolist()])
     return pd.DataFrame(rows, columns=out_cols)

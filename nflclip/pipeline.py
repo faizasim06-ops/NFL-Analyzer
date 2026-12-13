@@ -30,12 +30,20 @@ from nflclip.config import Mode, PipelineConfig, ThemeConfig, load_pipeline_conf
 from nflclip.detect import DetectionOutput, run_detection
 from nflclip.export.encode import EncodeError, VideoEncoder, mux_audio
 from nflclip.export.verify import assert_verified, verify_output
-from nflclip.field import ALGO_VERSION, FRAME_COLUMNS, homography_at, mark_off_field, run_registration, to_field
+from nflclip.field import (
+    ALGO_VERSION,
+    FRAME_COLUMNS,
+    homography_at,
+    mapped_only,
+    mark_off_field,
+    run_registration,
+    to_field,
+)
 from nflclip.field.scrimmage import find_scrimmage
 from nflclip.field.temporal import H_COLS
 from nflclip.ingest import probe_clip, run_ingest, segments_from_boundaries
 from nflclip.ingest.frames import iter_frames
-from nflclip.models import FieldResult, GraphicsMask, IngestResult, TrackingResult, VerificationReport
+from nflclip.models import FieldResult, GraphicsMask, IngestResult, SegmentType, TrackingResult, VerificationReport
 from nflclip.render.compose import Layout
 from nflclip.render.debug import DebugOverlay
 from nflclip.render.field import FieldOverlay
@@ -169,7 +177,7 @@ def _register_field(
             cache.save_model("field", fkey, result)
         elif progress:
             progress("field", 1, 1)
-        pts = to_field(points, frames)
+        pts = to_field(points, mapped_only(frames))
         n_off = mark_off_field(pts, tracking, cfg.field)
         if n_off:
             log.info("%d tracks are outside the sidelines (off_field)", n_off)
@@ -212,11 +220,13 @@ def analyze(
     # ---- Render + encode ----------------------------------------------------
     W, H = clip.video.display_width, clip.video.display_height
     style = Style(theme, W, H)
-    homs = homography_at(field_frames)
+    homs = homography_at(mapped_only(field_frames))
     layout = Layout(style, ingest.graphics.boxes)
     overlay = DebugOverlay(style, ingest, elements, layout, set(homs))
     markers = MarkerOverlay(style, points, tracking, elements, homs)
-    field_overlay = FieldOverlay(style, field_frames, field, points, tracking, elements, layout)
+    field_overlay = FieldOverlay(style, field_frames, field, points, tracking, elements, layout,
+                                 [s.index for s in ingest.segments for _ in range(s.n_frames)],
+                                 {s.index for s in ingest.segments if s.seg_type == SegmentType.WIDE_GAME})
     with tempfile.TemporaryDirectory(prefix="nflclip_") as tmp:
         video_only = Path(tmp) / "video.mp4"
         n_written = 0
@@ -253,7 +263,7 @@ def analyze(
         "graphics_mask": json.loads(ingest.graphics.model_dump_json()),
         "tracking": json.loads(tracking.model_dump_json()),
         "field": json.loads(field.model_dump_json()),
-        "field_frames": _field_frames_for_report(field_frames),
+        "field_frames": _field_frames_for_report(mapped_only(field_frames)),
         "track_points": _points_for_report(points),
         "verification": json.loads(verification.model_dump_json()),
     }

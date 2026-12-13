@@ -278,8 +278,66 @@ def label_rows(feats: FieldFeatures, rows: list[int],
     return None
 
 
-def fit_frame(feats: FieldFeatures, cfg: FieldCfg) -> FrameFit | None:
-    """Best homography for one frame's features, or None when the markings don't determine one."""
+def _marks_on_levels(H: np.ndarray, hashes: np.ndarray, levels: list[float], cfg: FieldCfg) -> int:
+    """How many detected marks land near one of ``levels`` (field y) at a whole yard that isn't a 5-yard line."""
+    if len(hashes) == 0 or not levels:
+        return 0
+    p = H @ np.column_stack([hashes, np.ones(len(hashes))]).T
+    ok = np.abs(p[2]) > 1e-9
+    x, y = p[0][ok] / p[2][ok], p[1][ok] / p[2][ok]
+    near_y = np.min(np.abs(y[:, None] - np.array(levels)[None]), axis=1) <= cfg.fit.extra_row_tol_yd
+    whole = np.abs(x - np.round(x)) <= cfg.fit.snap_tol_yd
+    not5 = np.round(x) % cfg.yard_line_spacing != 0
+    return int((near_y & whole & not5).sum())
+
+
+def _missing_rows(H: np.ndarray, feats: FieldFeatures, levels: list[float], cfg: FieldCfg) -> int:
+    """How many of ``levels`` the fit predicts across open, visible grass with (almost) no marks on them.
+
+    A wrong two-row labelling usually predicts a row of 1-yard marks where the grass is plainly
+    empty; the right one predicts the missing rows off-frame or under the players.
+    """
+    if feats.allowed is None or not levels:
+        return 0
+    try:
+        Hi = np.linalg.inv(H)
+    except np.linalg.LinAlgError:
+        return 0
+    xs = np.arange(-60.0, 60.0, 0.5)
+    n = 0
+    for y in levels:
+        p = Hi @ np.vstack([xs, np.full_like(xs, y), np.ones_like(xs)])
+        ok = p[2] > 1e-9
+        u, v = p[0][ok] / p[2][ok], p[1][ok] / p[2][ok]
+        inside = (u >= 0) & (u < feats.width) & (v >= 0) & (v < feats.height)
+        u, v = u[inside].astype(int), v[inside].astype(int)
+        visible_yd = 0.5 * float((feats.allowed[v, u] > 0).sum())
+        expected = visible_yd * (1 - 1 / cfg.yard_line_spacing)
+        if expected < cfg.fit.missing_row_min_marks:
+            continue
+        found = _marks_on_levels(H, feats.hashes, [y], cfg)
+        if found < cfg.fit.missing_row_frac * expected:
+            n += 1
+    return n
+
+
+def _feet_on_field(H: np.ndarray, feet: np.ndarray | None, cfg: FieldCfg) -> float:
+    """Share of people's feet that the fit puts inside the sidelines (players are on the field)."""
+    if feet is None or len(feet) == 0:
+        return 0.0
+    p = H @ np.column_stack([feet, np.ones(len(feet))]).T
+    ok = np.abs(p[2]) > 1e-9
+    y = p[1][ok] / p[2][ok]
+    m = cfg.off_field.margin_yd
+    return float(np.mean((y >= -m) & (y <= cfg.width + m))) if len(y) else 0.0
+
+
+def fit_frame(feats: FieldFeatures, cfg: FieldCfg, feet: np.ndarray | None = None) -> FrameFit | None:
+    """Best homography for one frame's features, or None when the markings don't determine one.
+
+    ``feet``: people's foot points (same pixels as the features), used to break ties between
+    two-row labellings: a reading that puts the players out of bounds is unlikely.
+    """
     if feats.vp is None or len(feats.yard_lines) < cfg.fit.min_yard_lines or len(feats.rows) < 2:
         return None
     main = int(np.argmax([len(m) for m in feats.row_members]))
@@ -320,6 +378,12 @@ def fit_frame(feats: FieldFeatures, cfg: FieldCfg) -> FrameFit | None:
             continue
         # Hash rows are where the play usually is, so the hash-hash reading wins ties.
         p = fit.plausibility + (cfg.fit.hash_pair_prior if (la, lb) == (1, 2) else 0.0)
+        # Loose marks of a third row (mostly hidden by players lined up on it) confirm a labelling.
+        others = [levels[i] for i in range(len(levels)) if i not in (la, lb)]
+        p += cfg.fit.extra_row_mark_bonus * min(_marks_on_levels(fit.H, feats.hashes, others, cfg),
+                                                 cfg.fit.extra_row_max_marks)
+        p += cfg.fit.feet_on_field_bonus * _feet_on_field(fit.H, feet, cfg)
+        p -= cfg.fit.missing_row_penalty * _missing_rows(fit.H, feats, others, cfg)
         if p > best_p:
             best, best_p = fit, p
     if best is None or best.plausibility < cfg.fit.min_plausibility:

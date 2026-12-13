@@ -328,6 +328,17 @@ field:
     label_tol: 0.08         # max relative-spacing error when identifying 3+ rows
     min_plausibility: 0.3   # two-row fits: minimum camera plausibility (0..1)
     hash_pair_prior: 0.1    # two-row fits: preference for reading the rows as the two hash rows
+    # Two-row fits: each loose mark that lands on one of the other two rows adds this to the
+    # labelling's score (players lined up on a hash row hide most of it, but not all).
+    extra_row_mark_bonus: 0.15
+    extra_row_max_marks: 4
+    extra_row_tol_yd: 1.0     # looser across the field: two rows fix the depth scale only roughly
+    feet_on_field_bonus: 0.5  # two-row fits: bonus x share of players' feet the reading puts inside the sidelines
+    # Two-row fits: penalty per row the reading predicts across open grass where no marks are seen
+    # (at least missing_row_min_marks expected, fewer than missing_row_frac of them found).
+    missing_row_penalty: 0.5
+    missing_row_min_marks: 6
+    missing_row_frac: 0.25
     min_spacing_ratio: 0.55  # yard lines closer than this x median spacing: one of them is not a yard line
   quality:
     good_rms_yd: 0.30      # reprojection error mapping to quality 1 ...
@@ -343,6 +354,8 @@ field:
     min_keyframes: 2       # good keyframes a segment needs before it counts as mapped
     outlier_yd: 1.5        # a keyframe further than this from its neighbours is dropped (yards)
     hold_decay: 0.5        # quality falls by this share at max_hold_s from the last fresh fit
+    still_hold_s: 6.0      # ... but held this long while the camera stays still (pre-snap, players covering lines)
+    still_px: 12.0         # "still": probe points moved less than this (pixels, reference frame scale)
 
 # Line of scrimmage, offense and direction of play (nflclip/field/scrimmage.py).
 scrimmage:

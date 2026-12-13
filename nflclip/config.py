@@ -276,6 +276,13 @@ class FieldFitCfg(_Cfg):
     min_plausibility: float
     hash_pair_prior: float
     min_spacing_ratio: float
+    extra_row_mark_bonus: float
+    extra_row_max_marks: int
+    extra_row_tol_yd: float
+    feet_on_field_bonus: float
+    missing_row_penalty: float
+    missing_row_min_marks: float
+    missing_row_frac: float
 
 
 class FieldQualityCfg(_Cfg):
@@ -294,6 +301,8 @@ class FieldTemporalCfg(_Cfg):
     min_keyframes: int
     outlier_yd: float
     hold_decay: float
+    still_hold_s: float
+    still_px: float
 
 
 class FieldOffFieldCfg(_Cfg):

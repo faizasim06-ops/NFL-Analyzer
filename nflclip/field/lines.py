@@ -44,6 +44,7 @@ class FieldFeatures:
     segments: np.ndarray = field(default_factory=lambda: np.zeros((0, 4)))
     width: int = 0
     height: int = 0
+    allowed: np.ndarray | None = None  # where markings could be seen (grass, not players or graphics)
 
 
 def _norm_line(l: np.ndarray) -> np.ndarray:
@@ -235,7 +236,7 @@ def extract_features(img: np.ndarray, allowed: np.ndarray, cfg: FieldCfg, seed: 
     mask = line_mask(img, allowed, cfg)
     raw = cv2.HoughLinesP(mask, 1, np.pi / 360, cfg.hough.threshold,
                           minLineLength=cfg.hough.min_length_frac * w, maxLineGap=cfg.hough.max_gap_px)
-    feats = FieldFeatures(width=w, height=h)
+    feats = FieldFeatures(width=w, height=h, allowed=allowed)
     if raw is None:
         return feats
     segs = raw.reshape(-1, 4).astype(float)

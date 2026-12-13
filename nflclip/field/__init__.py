@@ -46,16 +46,45 @@ log = logging.getLogger(__name__)
 
 KEY_COLUMNS = ["frame", "segment", "quality", "rms_yd", "n_points", "n_rows", "n_yard_lines", *H_COLS]
 # Bump when the registration algorithm changes, so cached homographies are recomputed.
-ALGO_VERSION = "3"
+ALGO_VERSION = "8"
 
-FRAME_COLUMNS = ["frame", "segment", "quality", "fresh", *H_COLS]
+FRAME_COLUMNS = ["frame", "segment", "quality", "fresh", "estimated", *H_COLS]
 
 
 @dataclass
 class FieldOutput:
-    frames: pd.DataFrame   # per frame: segment, quality, fresh, h00..h22 (full-res pixels -> yards)
+    # per frame: segment, quality, fresh, estimated, h00..h22 (full-res pixels -> yards). Rows with
+    # estimated=True are carried by camera motion past the hold limit: only the mini-map uses them.
+    frames: pd.DataFrame
     keys: pd.DataFrame     # per keyframe: raw fit diagnostics
     result: FieldResult
+
+
+def _estimate_gaps(sm: pd.DataFrame, ref: dict[int, np.ndarray], fs: np.ndarray) -> pd.DataFrame:
+    """Rough homographies for a segment's unmapped frames: the nearest mapped frame's field
+    transform carried by camera motion. Good enough to keep the mini-map on screen (shown as
+    estimated); never used for markers, distances or metrics."""
+    mapped = sm.frame.to_numpy(int)
+    missing = np.setdiff1d(fs, mapped)
+    if len(missing) == 0:
+        return pd.DataFrame(columns=FRAME_COLUMNS)
+    mats = sm[H_COLS].to_numpy(float).reshape(-1, 3, 3)
+    eye = np.eye(3)
+    rows = []
+    for f in missing:
+        k = int(np.argmin(np.abs(mapped - f)))
+        G = mats[k] @ np.linalg.inv(ref.get(int(mapped[k]), eye))
+        Hf = G @ ref.get(int(f), eye)
+        Hf = Hf / Hf[2, 2]
+        rows.append([int(f), int(sm.segment.iloc[0]), 0.0, False, True, *Hf.reshape(-1).tolist()])
+    return pd.DataFrame(rows, columns=FRAME_COLUMNS)
+
+
+def mapped_only(frames: pd.DataFrame) -> pd.DataFrame:
+    """Frames with a real registration (drops mini-map-only estimates)."""
+    if frames.empty or "estimated" not in frames:
+        return frames
+    return frames[~frames.estimated.astype(bool)].reset_index(drop=True)
 
 
 def mapping_segments(ingest: IngestResult) -> list:
@@ -122,7 +151,8 @@ def run_registration(
         small = cv2.resize(fr.image, (aw, ah), interpolation=cv2.INTER_AREA)
         allowed = _allowed_mask(small, boxes, gfx, scale, cfg)
         feats = extract_features(small, allowed, fc, seed=fr.index)
-        fit = fit_frame(feats, fc)
+        feet = np.column_stack([(boxes[:, 0] + boxes[:, 2]) / 2, boxes[:, 3]]) * scale
+        fit = fit_frame(feats, fc, feet)
         if fit is not None:
             Hf = fit.H @ S  # full-resolution pixels -> yards
             keys.append([fr.index, seg, fit.quality, fit.rms_yd, fit.n_points, fit.n_rows, fit.n_yard_lines,
@@ -150,7 +180,11 @@ def run_registration(
             sm = sm[sm.quality >= fc.quality.threshold]
         if not sm.empty:
             sm.insert(1, "segment", s.index)
+            sm["estimated"] = False
             frames_out.append(sm)
+            est = _estimate_gaps(sm, ref, fs)
+            if not est.empty:
+                frames_out.append(est)
             info.mapped_fraction = round(len(sm) / len(fs), 3)
             info.mean_quality = round(float(sm.quality.mean()), 3)
             info.status = FieldStatus.MAPPED if info.mapped_fraction >= fc.mapped_fraction else FieldStatus.PARTIAL
@@ -160,6 +194,7 @@ def run_registration(
         log.info("Field segment %d: %s, %.0f%% of frames, quality %.2f, %d/%d keyframes", s.index, info.status,
                  100 * info.mapped_fraction, info.mean_quality, info.good_keyframes, info.keyframes)
     frames_df = pd.concat(frames_out, ignore_index=True) if frames_out else pd.DataFrame(columns=FRAME_COLUMNS)
+    frames_df = frames_df.sort_values("frame", ignore_index=True)
     return FieldOutput(frames_df[FRAME_COLUMNS], keys_df, result)
 
 
