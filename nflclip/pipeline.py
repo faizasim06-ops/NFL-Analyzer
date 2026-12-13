@@ -43,12 +43,21 @@ from nflclip.field.scrimmage import find_scrimmage
 from nflclip.field.temporal import H_COLS
 from nflclip.ingest import probe_clip, run_ingest, segments_from_boundaries
 from nflclip.ingest.frames import iter_frames
-from nflclip.models import FieldResult, GraphicsMask, IngestResult, SegmentType, TrackingResult, VerificationReport
+from nflclip.models import (
+    FieldResult,
+    GraphicsMask,
+    IngestResult,
+    ScoreboardResult,
+    SegmentType,
+    TrackingResult,
+    VerificationReport,
+)
 from nflclip.render.compose import Layout
 from nflclip.render.debug import DebugOverlay
 from nflclip.render.field import FieldOverlay
 from nflclip.render.markers import MarkerOverlay
 from nflclip.render.style import Style
+from nflclip.scoreboard import read_scoreboard
 from nflclip.track.postprocess import POINT_COLUMNS
 from nflclip.track.run import run_tracking
 from nflclip.utils.cache import StageCache
@@ -83,6 +92,7 @@ class AnalyzeResult:
     tracking: TrackingResult
     field: FieldResult
     seconds: float
+    scoreboard: ScoreboardResult | None = None
 
 
 def report_path_for(output: Path) -> Path:
@@ -188,6 +198,20 @@ def _register_field(
         return *empty, to_field(points, empty[0])
 
 
+def _read_scoreboard(ingest: IngestResult, cfg: PipelineConfig, cache: StageCache) -> ScoreboardResult:
+    """Score bug OCR per game segment, cached. Failure only loses the scoreboard."""
+    key = cfg.fingerprint("ingest", "scoreboard")
+    try:
+        res = cache.load_model("scoreboard", key, ScoreboardResult)
+        if res is None:
+            res = ScoreboardResult(reads=read_scoreboard(ingest, cfg.scoreboard))
+            cache.save_model("scoreboard", key, res)
+        return res
+    except Exception:
+        log.exception("Scoreboard reading failed; continuing without it")
+        return ScoreboardResult()
+
+
 def analyze(
     input_path: str | Path,
     output_path: str | Path,
@@ -216,6 +240,7 @@ def analyze(
 
     # ---- Stage 4: field registration, line of scrimmage ------------------------
     field_frames, field, points = _register_field(ingest, det, points, tracking, cfg, dkey, cache, progress)
+    scoreboard = _read_scoreboard(ingest, cfg, cache)
 
     # ---- Render + encode ----------------------------------------------------
     W, H = clip.video.display_width, clip.video.display_height
@@ -263,6 +288,7 @@ def analyze(
         "graphics_mask": json.loads(ingest.graphics.model_dump_json()),
         "tracking": json.loads(tracking.model_dump_json()),
         "field": json.loads(field.model_dump_json()),
+        "scoreboard": json.loads(scoreboard.model_dump_json())["reads"],
         "field_frames": _field_frames_for_report(mapped_only(field_frames)),
         "track_points": _points_for_report(points),
         "verification": json.loads(verification.model_dump_json()),
@@ -271,7 +297,7 @@ def analyze(
     assert_verified(verification)  # fail loudly, after writing the report for debugging
 
     return AnalyzeResult(output_path, report_path, verification, ingest, tracking, field,
-                         time.perf_counter() - t0)
+                         time.perf_counter() - t0, scoreboard)
 
 
 def _field_frames_for_report(frames: pd.DataFrame) -> dict:
