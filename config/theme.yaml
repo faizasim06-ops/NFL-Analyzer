@@ -1,0 +1,41 @@
+# Overlay theme. Sizes are given at a 1080-pixel reference short side and are
+# scaled linearly with the frame's short side, so the overlay looks the same at
+# 720p, 1080p, 4K and in vertical video.
+
+reference_short_side: 1080
+
+fonts:
+  regular: assets/fonts/Inter-Regular.ttf
+  medium: assets/fonts/Inter-Medium.ttf
+  semibold: assets/fonts/Inter-SemiBold.ttf
+
+colors:
+  # RGBA, 0..255
+  panel_bg: [14, 17, 22, 179]        # ~70% opacity
+  panel_border: [255, 255, 255, 28]
+  text_primary: [240, 242, 245, 255]
+  text_secondary: [170, 177, 188, 255]
+  accent: [94, 182, 255, 255]        # ball, targeted receiver, highlights
+  good: [92, 196, 128, 255]          # only for meaning: separation won, correct read
+  bad: [232, 93, 87, 255]            # only for meaning: pressure, beaten block
+  graphics_mask: [255, 255, 255, 90]
+
+sizes:
+  margin: 28
+  panel_radius: 10
+  panel_pad_x: 16
+  panel_pad_y: 12
+  line_width: 1.75
+  font_title: 22
+  font_body: 18
+  font_small: 15
+  line_gap: 6
+
+animation:
+  fade_frames: 8
+
+elements:
+  # Every overlay element can be toggled here and from the command line.
+  debug_segments: true
+  graphics_mask_outline: true
+  status_tag: true

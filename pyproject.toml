@@ -1,0 +1,48 @@
+[build-system]
+requires = ["setuptools>=69", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "nflclip"
+version = "0.1.0"
+description = "NFL Clip Analyzer: professional analytical overlays for NFL game clips."
+readme = "README.md"
+requires-python = ">=3.11,<3.12"
+license = { text = "AGPL-3.0-or-later" }
+dependencies = [
+  "av>=14",
+  "opencv-python-headless>=4.10",
+  "numpy>=2.0",
+  "pandas>=2.2",
+  "pyarrow>=16",
+  "scipy>=1.13",
+  "pydantic>=2.7",
+  "pyyaml>=6",
+  "pillow>=10.4",
+  "tqdm>=4.66",
+  "typer>=0.12",
+]
+
+[project.optional-dependencies]
+# Detection, tracking and pose arrive in Milestone 2; kept optional until then.
+ml = ["ultralytics>=8.4", "supervision>=0.25", "torch>=2.4"]
+app = ["streamlit>=1.40"]
+dev = ["pytest>=8", "ruff>=0.6"]
+
+[project.scripts]
+nflclip = "nflclip.cli:app"
+
+[tool.setuptools.packages.find]
+include = ["nflclip*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM"]
+ignore = ["E741"]

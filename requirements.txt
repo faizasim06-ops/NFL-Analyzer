@@ -1,0 +1,23 @@
+# Pinned runtime dependencies (Python 3.11). Regenerate with: make lock
+annotated-types==0.8.0
+av==18.1.1
+markdown-it-py==4.3.0
+mdurl==0.1.2
+numpy==2.4.6
+opencv-python-headless==5.1.0.95
+pandas==3.1.2
+pillow==13.0.0
+pyarrow==26.0.1
+pydantic==2.14.4
+pydantic-core==2.50.5
+pygments==2.21.0
+python-dateutil==4.0.0
+pyyaml==6.0.4
+rich==15.0.0
+scipy==1.17.1
+shellingham==1.5.4
+tqdm==4.70.1
+typer==0.29.3
+typing-extensions==4.16.0
+typing-inspection==0.4.5
+tzdata==2026.6

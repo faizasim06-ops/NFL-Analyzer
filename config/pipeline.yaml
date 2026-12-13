@@ -1,0 +1,155 @@
+# Pipeline configuration. Every tunable number lives here, not in code.
+# Values are loaded into nflclip/config.py (PipelineConfig), which validates them.
+# Units are in the key names or the comments.
+
+ingest:
+  # Analysis frames are downscaled to this width (pixels) for speed. Statistics
+  # are resolution-independent so the exact value matters little.
+  analysis_width: 320
+
+  shots:
+    # Per-frame cut score = weighted mix of three cues, each 0..1:
+    #  * HSV histogram distance (Bhattacharyya): catches cuts between different-looking shots;
+    #  * thumbnail pixel difference: catches cuts with similar colours but different layout;
+    #  * 1 - phase-correlation peak between consecutive frames: a continuous shot (even a
+    #    fast pan) is a shifted copy of the previous frame and correlates strongly, a cut
+    #    does not. This catches wide-to-wide cuts on the same green field.
+    hist_bins: [16, 8, 8]          # H, S, V bins
+    hist_weight: 0.45
+    pixel_weight: 0.15
+    phase_weight: 0.40
+    pixel_gain: 4.0               # pixel diff (0..1) is multiplied by this, then capped at 1
+    coarse_hist_bins: [8, 4, 4]   # kept per frame to compare frames further apart
+    # A frame is a hard cut when its score exceeds BOTH the absolute floor and the
+    # local adaptive threshold: median + k * MAD over a sliding window.
+    abs_threshold: 0.30
+    adaptive_k: 6.0
+    window_frames: 31
+    # Gradual transitions (dissolves, wipes): score summed over `gradual_window`
+    # frames rises above `gradual_threshold` while every single frame stays below
+    # the hard-cut test.
+    gradual_window: 10
+    gradual_threshold: 1.4
+    gradual_min_frame_score: 0.06
+    # ...and the frames at both ends of the window differ by at least this much
+    # (coarse histogram Bhattacharyya distance), which rules out fast camera pans.
+    gradual_min_span_dist: 0.35
+    # Segments shorter than this are merged into a neighbour (seconds).
+    min_segment_s: 0.4
+
+  classify:
+    # Number of frames sampled per segment for classification statistics.
+    sample_frames: 12
+    # Field colour in OpenCV HSV (H in 0..180). Covers natural grass and most
+    # artificial turf greens; widen if a stadium uses unusual turf.
+    field_hsv_low: [30, 40, 35]
+    field_hsv_high: [90, 255, 235]
+    # Morphological opening (kernel = this fraction of frame width) applied to the
+    # field mask, so scattered green pixels (crowd clothing, signage) don't count
+    # as field; only contiguous playing surface does.
+    field_open_frac: 0.02
+    # Bright line pixels on the field (yard lines, hashes): low saturation, high value.
+    line_max_saturation: 60
+    line_min_value: 170
+    # Hough parameters, as fractions of the analysis frame width.
+    hough_min_length_frac: 0.12
+    hough_max_gap_frac: 0.02
+    hough_threshold: 30
+    # Uniform-region detector for full-screen graphics: a block is "flat" when its
+    # grayscale std dev is below this value (0..255).
+    # Laplacian variance is mapped to 0..1 as v / (v + texture_norm).
+    texture_norm: 400.0
+    # Optical flow is computed on frames this wide (pixels).
+    flow_width: 160
+    flat_block_px: 16
+    flat_std_max: 4.0
+    # Flat tiles darker than this mean (0..255) are under-exposure, not graphics.
+    flat_min_mean: 25
+    # Frame-repeat slow motion: a frame is a duplicate when its difference to the
+    # previous frame (mean abs, 0..255, at flow_width) is below `dup_rel` times the
+    # local median difference (over `dup_window` frames) while that median shows
+    # real motion (> dup_min_motion). Constant slow pans therefore don't count.
+    dup_rel: 0.25
+    dup_window: 9
+    dup_ref_quantile: 0.9   # local reference = this quantile of differences in the window
+    dup_min_motion: 0.8
+    # Decision thresholds. Each type has a soft score in 0..1 computed from the
+    # features (see nflclip/ingest/classify.py for the formulas).
+    # From the stands or a high broadcast angle the field can be under 20% of the
+    # frame, so field area alone is weak; yard lines carry most of the evidence.
+    wide_min_field_ratio: 0.15
+    wide_field_ratio_floor: 0.03   # wide score ramps from 0 here to 1 at wide_min_field_ratio
+    wide_min_lines: 2.0
+    tight_min_field_ratio: 0.15
+    graphic_min_flat_ratio: 0.45
+    crowd_max_field_ratio: 0.08
+    crowd_min_texture: 0.35
+    # Below this confidence the segment is labelled "unknown" and passed through.
+    min_type_confidence: 0.35
+
+  slowmo:
+    # Median optical-flow magnitude (fraction of frame width per second) below
+    # which a *wide game* segment looks slowed down. Real-time wide shots of live
+    # play typically move faster than this; pre-snap stillness is the main source
+    # of false alarms, hence slow-mo only ever lowers confidence, never blocks.
+    wide_motion_slow: 0.020
+    wide_motion_normal: 0.060
+    # Fraction of duplicated frames. Frame-rate conversion (e.g. 25 -> 30 fps)
+    # repeats ~1 frame in 6 (0.17) at real speed, so up to `dup_ratio_ignore` is
+    # treated as conversion; repeat-based slow motion repeats every other frame
+    # or more (>= 0.5).
+    dup_ratio_ignore: 0.2
+    dup_ratio_slow: 0.5
+    # Segments whose slowmo_score is above this lose the SPEED capability.
+    disable_speed_above: 0.6
+
+  replay:
+    # A replay is usually a slowed-down segment bracketed by a graphic wipe or a
+    # gradual transition. Score contributions (summed, capped at 1).
+    slowmo_weight: 0.55
+    wipe_neighbour_weight: 0.35
+    gradual_cut_weight: 0.20
+    threshold: 0.6
+
+  graphics_mask:
+    # Sampled frames across the whole clip used to find static pixels.
+    sample_frames: 40
+    # A pixel is static when its temporal std dev (0..255) stays below this...
+    static_std_max: 6.0
+    # ...and it is an edge in at least this fraction of sampled frames.
+    edge_persistence_min: 0.6
+    # Only accept regions inside this border band (fraction of width/height):
+    # broadcast graphics sit near edges and corners.
+    border_band_frac: 0.30
+    min_area_frac: 0.0008
+    max_area_frac: 0.12
+    # Only trust the mask if the camera moved enough for the static test to mean
+    # anything (median abs frame difference, 0..255).
+    min_scene_motion: 2.0
+    pad_px_frac: 0.006
+    # Text and logos have edges in both directions; a static straight line (a
+    # sideline during a horizontal pan) does not. Minimum ratio of the weaker to
+    # the stronger gradient direction inside a region.
+    min_gradient_balance: 0.25
+
+export:
+  video_codec: libx264
+  pix_fmt: yuv420p
+  # Constant rate factor: 18 is visually lossless for most content.
+  crf_quality: 17
+  crf_fast: 20
+  preset_quality: medium
+  preset_fast: veryfast
+  # Audio is stream-copied when the codec is MP4-compatible, else re-encoded.
+  mp4_copy_audio_codecs: [aac, mp3, ac3, eac3, opus, alac, flac]
+  fallback_audio_codec: aac
+  fallback_audio_bitrate: 192k
+  # Verification tolerances.
+  max_pts_diff_frames: 0.5   # max allowed per-frame timestamp drift, in frame intervals
+  max_audio_duration_diff_s: 0.05
+
+modes:
+  fast:
+    detect_stride: 2
+  quality:
+    detect_stride: 1

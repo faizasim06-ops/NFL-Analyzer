@@ -1,0 +1,33 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+.pytest_cache/
+.ruff_cache/
+
+# Pipeline cache and outputs
+.cache/
+out/
+*_report.json
+*_summary.png
+
+# Video clips: never commit footage
+sample_clips/*
+!sample_clips/README.md
+tests/data/
+*.mp4
+*.mov
+*.webm
+*.mkv
+
+# Model weights and datasets (downloaded on demand)
+*.pt
+*.onnx
+datasets/
+
+# OS / editors
+.DS_Store
+.vscode/
+.idea/
+.env

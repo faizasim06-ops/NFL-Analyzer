@@ -1,0 +1,162 @@
+"""Pipeline orchestrator: runs the stages in order, with caching and progress.
+
+Milestone 1 stages: ingest (Stage 0), render (debug overlay), export (encode,
+audio remux, verification, report). Later milestones slot their stages in
+between ingest and render without changing this structure.
+
+Failure policy
+--------------
+* An *analysis* stage that fails degrades gracefully: it logs the error, the
+  affected feature is switched off, and the video is still produced.
+* *Export* never degrades: if the output's frames, timing, resolution or audio
+  don't match the input, the run fails loudly (``VerificationError``).
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import tempfile
+import time
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from nflclip import __version__
+from nflclip.config import Mode, PipelineConfig, ThemeConfig, load_pipeline_config, load_theme_config
+from nflclip.export.encode import EncodeError, VideoEncoder, mux_audio
+from nflclip.export.verify import assert_verified, verify_output
+from nflclip.ingest import probe_clip, run_ingest, segments_from_boundaries
+from nflclip.ingest.frames import iter_frames
+from nflclip.models import GraphicsMask, IngestResult, VerificationReport
+from nflclip.render.debug import DebugOverlay
+from nflclip.render.style import Style
+from nflclip.utils.cache import StageCache
+from nflclip.utils.device import detect_device
+from nflclip.utils.hashing import file_sha256
+
+log = logging.getLogger(__name__)
+
+#: progress(stage, done, total)
+StageProgress = Callable[[str, int, int], None]
+
+STAGES = ("ingest", "render")
+
+
+@dataclass
+class AnalyzeOptions:
+    mode: Mode = "fast"
+    device: str | None = None
+    cache_dir: Path = Path(".cache")
+    use_cache: bool = True
+    elements: dict[str, bool] = field(default_factory=dict)  # overrides theme.yaml toggles
+    pipeline_config: Path | None = None
+    theme_config: Path | None = None
+
+
+@dataclass
+class AnalyzeResult:
+    video: Path
+    report: Path
+    verification: VerificationReport
+    ingest: IngestResult
+    seconds: float
+
+
+def report_path_for(output: Path) -> Path:
+    return output.with_name(output.stem + "_report.json")
+
+
+def _ingest_with_fallback(
+    path: Path, cfg: PipelineConfig, cache: StageCache, progress: StageProgress | None
+) -> IngestResult:
+    key = cfg.fingerprint("ingest")
+    cached = cache.load_model("ingest", key, IngestResult)
+    if cached is not None:
+        log.info("Ingest: using cache")
+        if progress:
+            progress("ingest", 1, 1)
+        return cached
+    try:
+        result = run_ingest(str(path), cfg, (lambda d, t: progress("ingest", d, t)) if progress else None)
+    except EncodeError:
+        raise
+    except Exception:
+        # Analysis failed: keep going with one unclassified segment so the
+        # user still gets the full video back, with an honest status tag.
+        log.exception("Ingest analysis failed; continuing with a single unclassified segment")
+        clip = probe_clip(path)
+        result = IngestResult(
+            clip=clip,
+            segments=segments_from_boundaries(clip, []),
+            graphics=GraphicsMask(width=clip.video.display_width, height=clip.video.display_height),
+        )
+    cache.save_model("ingest", key, result)
+    return result
+
+
+def analyze(
+    input_path: str | Path,
+    output_path: str | Path,
+    options: AnalyzeOptions | None = None,
+    progress: StageProgress | None = None,
+) -> AnalyzeResult:
+    """Run the full pipeline on one clip. See module docstring for the failure policy."""
+    t0 = time.perf_counter()
+    opts = options or AnalyzeOptions()
+    input_path, output_path = Path(input_path), Path(output_path)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    cfg = load_pipeline_config(opts.pipeline_config)
+    theme: ThemeConfig = load_theme_config(opts.theme_config)
+    elements = {**theme.elements, **opts.elements}
+    device = detect_device(opts.device)
+    log.info("nflclip %s, mode=%s, device=%s", __version__, opts.mode, device)
+
+    cache = StageCache(opts.cache_dir, file_sha256(input_path), enabled=opts.use_cache)
+
+    # ---- Stage 0: ingest --------------------------------------------------
+    ingest = _ingest_with_fallback(input_path, cfg, cache, progress)
+    clip = ingest.clip
+
+    # ---- Render + encode ----------------------------------------------------
+    W, H = clip.video.display_width, clip.video.display_height
+    style = Style(theme, W, H)
+    overlay = DebugOverlay(style, ingest, elements)
+    with tempfile.TemporaryDirectory(prefix="nflclip_") as tmp:
+        video_only = Path(tmp) / "video.mp4"
+        n_written = 0
+        with VideoEncoder(video_only, W, H, clip.video.time_base, clip.video.avg_frame_rate, cfg.export,
+                          opts.mode) as enc:
+            for f in iter_frames(clip.path, clip.video.index, clip.video.rotation_deg):
+                if f.index >= clip.frame_count or f.pts != clip.frame_pts[f.index]:
+                    raise EncodeError(
+                        f"Decode mismatch at frame {f.index}: the clip decodes differently on a second pass"
+                    )
+                img = f.image.copy() if not f.image.flags.writeable else f.image
+                overlay.render(img, f.index)
+                enc.write(img, f.pts)
+                n_written += 1
+                if progress:
+                    progress("render", n_written, clip.frame_count)
+        if n_written != clip.frame_count:
+            raise EncodeError(f"Rendered {n_written} frames, expected {clip.frame_count}")
+        mux_audio(video_only, clip, output_path, cfg.export)
+
+    # ---- Verify + report ------------------------------------------------------
+    verification = verify_output(clip, output_path, cfg.export)
+    report_path = report_path_for(output_path)
+    report = {
+        "tool": "nflclip",
+        "version": __version__,
+        "mode": opts.mode,
+        "device": device,
+        "input": json.loads(clip.model_dump_json(exclude={"frame_pts"})),
+        "frame_times_s": [round(t, 6) for t in clip.frame_times_s],
+        "segments": [json.loads(s.model_dump_json()) for s in ingest.segments],
+        "graphics_mask": json.loads(ingest.graphics.model_dump_json()),
+        "verification": json.loads(verification.model_dump_json()),
+    }
+    report_path.write_text(json.dumps(report, indent=1), encoding="utf-8")
+    assert_verified(verification)  # fail loudly, after writing the report for debugging
+
+    return AnalyzeResult(output_path, report_path, verification, ingest, time.perf_counter() - t0)
