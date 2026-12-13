@@ -1,0 +1,50 @@
+# Helmet detector fine-tune (scripts/train_helmet_detector.py).
+# Helmets stay separable when bodies overlap in piles, so the tracker can use them
+# to keep player IDs apart. Nothing here is read by the analysis pipeline itself.
+
+dataset:
+  # Roboflow Universe: https://universe.roboflow.com/home-mxzv1/nfl-competition/dataset/1
+  # ~9,950 1280x720 frames (Endzone + Sideline) from the NFL 1st and Future Impact
+  # Detection data, labelled Public Domain on Roboflow. Export is ~1.24 GB.
+  workspace: home-mxzv1
+  project: nfl-competition
+  version: 1
+  export_format: yolov8          # same label layout YOLO26 reads
+  api_key_env: ROBOFLOW_API_KEY  # read from the environment, never logged or stored
+  # All five source classes (Helmet, -Blurred, -Difficult, -Partial, -Sideline) are one
+  # object to us: a helmet. They are merged into a single class.
+  class_name: helmet
+
+# Where data and runs live. Both are outside the repo by default (override with flags).
+paths:
+  raw_dir: ~/datasets/nfl-helmets/raw
+  prepared_dir: ~/datasets/nfl-helmets/prepared
+  runs_dir: ~/datasets/nfl-helmets/runs
+
+# Subsets. Neighbouring frames of one play are near-duplicates, so a sample of the
+# train split carries most of the signal and keeps a CPU / Apple-silicon run short.
+# 0 means "use the whole split".
+subset:
+  train_images: 1600
+  val_images: 400          # used for per-epoch validation and best.pt selection
+  seed: 0
+
+train:
+  model: yolo26n.pt        # COCO-pretrained start point
+  imgsz: 960               # helmets are ~15-35 px at 720p; 960 keeps them above ~20 px
+  epochs: 8
+  batch: 8
+  patience: 4
+  workers: 4
+  optimizer: auto
+  cos_lr: true
+  close_mosaic: 2          # last epochs without mosaic, closer to real frames
+  fliplr: 0.5
+  mosaic: 1.0
+  scale: 0.4
+  degrees: 0.0             # broadcast cameras stay level
+  max_det: 150             # 22 players + sideline helmets
+
+evaluate:
+  conf: 0.001              # standard mAP evaluation threshold
+  iou: 0.6
