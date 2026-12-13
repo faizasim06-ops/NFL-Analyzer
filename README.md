@@ -43,6 +43,7 @@ Writes `output.mp4` (the annotated clip) and `output_report.json`. Useful option
 | `--no-cache` | Recompute every stage (otherwise reused from `.cache/`) |
 | `--no-debug-segments`, `--no-status-tag`, `--no-graphics-mask-outline` | Hide individual overlay elements |
 | `--no-foot-markers`, `--no-debug-track-ids` | Hide player markers or the debug track ID labels |
+| `--no-field-lines`, `--no-line-of-scrimmage`, `--minimap` | Projected yard lines, the line of scrimmage, and the mini-map (off by default) |
 | `-v` | Log each stage's decisions |
 
 `python -m nflclip probe clip.mp4` prints the clip's metadata and detected segments as JSON without rendering.
@@ -111,15 +112,50 @@ wide in a single decoding pass, so memory use doesn't grow with clip length.
 | **Tracking** | BoT-SORT (Ultralytics implementation) with our precomputed camera motion in place of its own. Afterwards, in stabilised coordinates: fragments are stitched when the gap is short, the distance is reachable at sprint speed and the jersey colour histograms agree; gaps up to 0.6 s are interpolated (and marked as not detected in the report); positions are smoothed with a Savitzky-Golay filter over 0.3 s; tracks shorter than 0.5 s are dropped. |
 | **Referees** | A striped-shirt score from three conditions: the torso is achromatic, it has both black and white parts, and the column means vary (vertical stripes; black jerseys with white numbers fail this). |
 | **Teams** | Per track, the median non-grass torso colour (taken in RGB, clustered in CIE Lab) is split into two teams with k-means. Team confidence is 1 − d_own / d_other. Display colours keep the jersey hue with bounded saturation and brightness; black or white jerseys use their coloured trim if visible, otherwise soft white or slate. The two display colours are kept at least ΔE 25 apart. |
+| **Piles (helmets)** | If `weights/yolo26n-helmet.pt` exists (train it with `make helmet`, see `scripts/train_helmet_detector.py`), a helmet detector runs on the same frames. A person box with two or more helmets in its top part is split into one box per helmet, so a pile of four linemen becomes four tracks instead of one. Without the weights this step is skipped. |
 | **Markers** | Anti-aliased, semi-transparent ellipses under each player's feet, sized from the box (capped at half the box height so merged pile boxes don't produce giant rings), fading in and out over 8 frames. |
+
+## Stage 4: field registration
+
+The goal is a homography (a 3×3 matrix) per frame that maps image pixels to field yards, so markers, lines and the
+mini-map can be drawn in real field units. It runs on wide game views only; everything else stays in screen space and
+the status tag says so.
+
+| Step | Method |
+| --- | --- |
+| **Line pixels** | White top-hat (bright thin features) with low saturation, inside the grass hull, with player boxes and broadcast graphics masked out. |
+| **Yard lines** | Hough segments; RANSAC finds the vanishing point the yard lines share; segments pointing at it are clustered into lines. |
+| **Hash rows** | Short marks pointing at the vanishing point (or small dots in zoomed views), grouped into rows with RANSAC. A row only counts if its marks sit on a 1-yard lattice between the yard lines (this rejects yard numbers, logos and crowd). |
+| **Which row is which** | NFL fields have four rows of 1-yard marks: both sidelines and both hash rows. With three or more rows, their spacing along a yard line is a perspective-invariant fingerprint (a cross-ratio), so the labelling is read off directly. With only two rows, every labelling is fitted and the one implying a physically plausible camera (consistent focal length) wins; such fits are capped at quality 0.6. |
+| **Fit** | Least squares on yard line × row intersections and the snapped 1-yard marks, refined twice. Every yard line must fit within 0.8 yd. Quality comes from the RMS error in yards and the number of points. |
+| **Over time** | Keyframes every 0.2 s. Between keyframes the camera motion from Stage 1 carries the homography; keyframes are aligned to each other (same 5-yard line numbering), outliers dropped, then smoothed. A good fit is held for at most 1 s when lines disappear. |
+| **Line of scrimmage** | The pre-snap window is a stretch where most players stand still, followed by a burst of movement (the snap). The line is the x that best separates the two teams' front players; the offense is the team with more players on it; direction of play points away from the offense's backfield. Each comes with a confidence and is omitted when too low. |
+| **Off-field people** | Tracks whose mapped feet are mostly outside the sidelines (photographers, coaches) get the `off_field` role: no marker, not on the mini-map, not used for the line of scrimmage. |
+
+**Field x is relative.** Yard numbers aren't read yet, so x = 0 is just the first yard line the fit used (always a
+5-yard line). Distances and speeds are correct; "the 35-yard line" is not known. Reading the painted numbers is a
+later improvement.
+
+Every frame's homography, its quality and whether it was fitted or carried is in the report (`field_frames`), and
+every track point has `field_x_yd` / `field_y_yd` where the frame is mapped.
+
+## Known limitations (Milestone 3)
+
+* Field x is relative (see above), and the near/far sideline can be confused in a two-row fit, which mirrors y.
+  Distances are unaffected.
+* Tight broadcast shots after the snap often show only one row of marks; the fit is held for 1 s and then the
+  segment falls back to screen space for the rest of the play.
+* End-zone camera angles: painted end zones still aren't counted as field (see Milestone 2) and the goalposts split
+  the hash rows, so registration is weaker there (about 60% of frames mapped on the test clip).
+* Teams with similar light jerseys: only one team can be drawn white; the other uses its trim colour.
 
 ## Known limitations (Milestone 2)
 
-* Everything is still in **screen space**: no field coordinates, so no yards or speeds yet (Milestone 3).
+* (Fixed in Milestone 3) Everything was in screen space.
 * Painted end zones aren't counted as field, so an end-zone camera angle full of blue or red paint can be classified
   as crowd and gets no tracking.
-* Piles merge several players into one box; tracks there fragment and swap. The helmet detector planned for later
-  milestones addresses this.
+* Piles merge several players into one box; tracks there fragment and swap. (Milestone 3 adds helmet-based
+  splitting; see Stages 1 to 3.)
 * Referee detection is unreliable at All-22 distance (stripes are 1 to 2 pixels wide). A fine-tuned referee class is
   planned.
 * Team 0 / team 1 labels are per camera segment; linking them across cuts comes with offense/defense detection.
@@ -140,7 +176,7 @@ wide in a single decoding pass, so memory use doesn't grow with clip length.
 
 1. ✅ Skeleton, video round trip, shot boundaries, segment classification, debug overlay
 2. ✅ Detection and tracking (players, referees), smooth foot markers, team colours
-3. Field registration, line of scrimmage, mini-map, screen-space fallback
+3. ✅ Field registration, line of scrimmage, mini-map, screen-space fallback
 4. Ball tracking, possession, snap / release / catch / end-of-play events, timeline bar
 5. Metrics with confidence (speed, separation, pocket, pass rush, ball carrier, pursuit)
 6. Pre-snap read (pose-based stance features) and quarterback vision

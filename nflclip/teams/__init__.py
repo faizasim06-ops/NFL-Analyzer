@@ -66,12 +66,18 @@ def display_colours(
     * Coloured jersey: its own hue, saturation and brightness bounded.
     * Black jersey with visible coloured trim: the trim's hue.
     * Otherwise: slate.
+
+    Only one team can be "the white team": if both centres look light, the darker
+    one (a black jersey with white numbers averages to mid grey) is treated as dark.
     """
     t = cfg.teams
     out = []
-    for (L, a, b), acc in zip(centres, accents, strict=True):
+    light = [bool(t.light_jersey_l <= L and np.hypot(a, b) < t.light_jersey_chroma_max) for L, a, b in centres]
+    if len(light) == 2 and all(light):
+        light[int(np.argmin([c[0] for c in centres]))] = False
+    for (L, a, b), acc, is_light in zip(centres, accents, light, strict=True):
         chroma = float(np.hypot(a, b))
-        if t.light_jersey_l <= L and chroma < t.light_jersey_chroma_max:
+        if is_light:
             out.append(rgb_to_lab(t.light_display_rgb))
         elif chroma >= t.jersey_chroma_min:
             out.append(_calm((L, a, b), t))

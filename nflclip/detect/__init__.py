@@ -30,8 +30,9 @@ from nflclip.detect.appearance import (
     referee_score,
     torso_crop,
 )
-from nflclip.detect.detector import PersonDetector
+from nflclip.detect.detector import PersonDetector, helmet_weights
 from nflclip.detect.field_region import field_hull, on_field
+from nflclip.detect.helmets import split_by_helmets
 from nflclip.ingest.features import ProgressFn
 from nflclip.ingest.frames import iter_frames
 from nflclip.models import Capability, IngestResult, Segment
@@ -109,6 +110,15 @@ def run_detection(
         return DetectionOutput(pd.DataFrame(columns=DET_COLUMNS), pd.DataFrame(columns=MOTION_COLUMNS), "", 1)
 
     detector = PersonDetector(mcfg.model, dcfg.weights_dir, mcfg.imgsz, dcfg.conf, dcfg.iou, dcfg.max_det, device)
+    hcfg = dcfg.helmets
+    helmet_model = None
+    if hcfg.enabled:
+        hw = helmet_weights(dcfg.weights_dir, hcfg.model)
+        if hw is None:
+            log.info("Helmet model %s not found in %s; piles are not split", hcfg.model, dcfg.weights_dir)
+        else:
+            helmet_model = PersonDetector(hcfg.model, dcfg.weights_dir, hcfg.imgsz, hcfg.conf, dcfg.iou,
+                                          dcfg.max_det, device, classes=None)
     W, H = clip.video.display_width, clip.video.display_height
     mscale = min(1.0, cfg.track.camera_motion.width / W)
     hull_scale = cfg.ingest.analysis_width / W  # hull computed at the analysis width
@@ -127,7 +137,10 @@ def run_detection(
         if not batch:
             return
         preds = detector.predict([b[2] for b in batch])
-        for (frame, seg, img), boxes in zip(batch, preds, strict=True):
+        helms = helmet_model.predict([b[2] for b in batch]) if helmet_model else [None] * len(batch)
+        for (frame, seg, img), boxes, hel in zip(batch, preds, helms, strict=True):
+            if hel is not None and len(boxes):
+                boxes, _ = split_by_helmets(boxes, hel, hcfg)
             if len(boxes):
                 h = boxes[:, 3] - boxes[:, 1]
                 keep = (h >= dcfg.min_box_h_frac * H) & (h <= dcfg.max_box_h_frac * H)
@@ -176,4 +189,5 @@ def run_detection(
     dets = pd.DataFrame(det_rows, columns=DET_COLUMNS)
     motion = pd.DataFrame(motion_rows, columns=MOTION_COLUMNS)
     log.info("Detection: %d boxes (%d on field) in %d segments", len(dets), int(dets["on_field"].sum()), len(segs))
-    return DetectionOutput(dets, motion, detector.name, mcfg.stride)
+    name = detector.name + (f" + {helmet_model.name}" if helmet_model else "")
+    return DetectionOutput(dets, motion, name, mcfg.stride)
