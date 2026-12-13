@@ -19,7 +19,7 @@ from nflclip.utils.device import describe_hardware
 
 app = typer.Typer(add_completion=False, help="NFL Clip Analyzer: analytical overlays for NFL game clips.")
 
-STAGE_LABELS = {"ingest": "Analysing clip", "render": "Rendering overlay"}
+STAGE_LABELS = {"ingest": "Analysing clip", "detect": "Detecting players", "render": "Rendering overlay"}
 
 
 class _Progress:
@@ -67,6 +67,10 @@ def analyze_cmd(
         "--status-tag/--no-status-tag", help="Analysis status tag.")] = None,
     graphics_mask_outline: Annotated[bool | None, typer.Option(
         "--graphics-mask-outline/--no-graphics-mask-outline", help="Outline detected broadcast graphics.")] = None,
+    foot_markers: Annotated[bool | None, typer.Option(
+        "--foot-markers/--no-foot-markers", help="Team-coloured markers under players.")] = None,
+    debug_track_ids: Annotated[bool | None, typer.Option(
+        "--debug-track-ids/--no-debug-track-ids", help="Track ID next to each marker.")] = None,
     verbose: Annotated[bool, typer.Option("-v", "--verbose")] = False,
 ) -> None:
     """Analyse a clip and write the annotated video plus a JSON report."""
@@ -78,7 +82,8 @@ def analyze_cmd(
     elements = {
         k: v for k, v in {
             "debug_segments": debug_segments, "status_tag": status_tag,
-            "graphics_mask_outline": graphics_mask_outline,
+            "graphics_mask_outline": graphics_mask_outline, "foot_markers": foot_markers,
+            "debug_track_ids": debug_track_ids,
         }.items() if v is not None
     }
     typer.echo(f"Hardware: {dev_hint}. Mode: {mode}.")
@@ -105,6 +110,9 @@ def analyze_cmd(
         f"{v.output_duration_s:.3f} s, {v.output_audio_streams} audio stream(s)) in {result.seconds:.1f} s"
     )
     typer.echo(f"Report: {result.report}")
+    tr = result.tracking
+    typer.echo(f"Tracks: {len(tr.tracks)} ({sum(t.role == 'referee' for t in tr.tracks)} referees), "
+               f"detector {tr.detector}, stride {tr.detect_stride}")
     for s in result.ingest.segments:
         typer.echo(
             f"  segment {s.index + 1}: {s.start_s:6.2f}-{s.end_s:6.2f}s  {s.seg_type.value:<11} "

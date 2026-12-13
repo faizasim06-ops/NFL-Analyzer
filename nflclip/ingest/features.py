@@ -82,7 +82,6 @@ def flat_ratio(gray: np.ndarray, block: int, std_max: float, min_mean: float = 0
 class GraphicsAccumulator:
     """Running mean / variance of grayscale and edge frequency on sampled frames."""
 
-    stride: int
     n: int = 0
     mean: np.ndarray | None = None
     m2: np.ndarray | None = None
@@ -120,15 +119,17 @@ def compute_frame_features(
     cls_cfg: ClassifyCfg,
     gm_cfg: GraphicsMaskCfg,
     progress: ProgressFn | None = None,
-) -> tuple[pd.DataFrame, np.ndarray, GraphicsAccumulator]:
+) -> tuple[pd.DataFrame, np.ndarray, list[tuple[int, np.ndarray]]]:
     """Decode the clip once at ``analysis_width`` and compute per-frame features.
 
     Returns the per-frame feature table, an ``(n_frames, n_bins)`` array of coarse
-    normalised colour histograms, and the graphics-mask accumulator.
+    normalised colour histograms, and evenly spaced grayscale samples (frame, image)
+    used to build the graphics mask once segments are known.
     """
     times = clip.frame_times_s
     n = clip.frame_count
-    acc = GraphicsAccumulator(stride=max(1, n // max(1, gm_cfg.sample_frames)))
+    sample_stride = max(1, n // max(1, gm_cfg.sample_frames))
+    samples: list[tuple[int, np.ndarray]] = []
     rows: list[list[float]] = []
     prev_hist = prev_thumb = prev_flow_gray = None
     hann: np.ndarray | None = None
@@ -192,8 +193,8 @@ def compute_frame_features(
                 motion = np.nan
         prev_flow_gray, prev_t = flow_gray, t
 
-        if f.index % acc.stride == 0:
-            acc.update(gray)
+        if f.index % sample_stride == 0:
+            samples.append((f.index, gray))
 
         rows.append([f.index, t, hist_d, pix_d, cut, fr, lines, edges, texture, flat, motion, resp, fdiff])
         prev_hist, prev_thumb = hist, thumb
@@ -205,4 +206,4 @@ def compute_frame_features(
     if len(df) != n:
         log.warning("Analysis pass decoded %d frames, probe found %d", len(df), n)
     hists = np.stack(coarse) if coarse else np.zeros((0, int(np.prod(cbins))), np.float32)
-    return df, hists, acc
+    return df, hists, samples

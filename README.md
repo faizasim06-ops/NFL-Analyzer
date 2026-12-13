@@ -5,9 +5,10 @@ Give it any NFL game clip (broadcast, All-22 coaches film, a phone video or a so
 mapping, metrics, and transparent grades. Every number on screen comes from measured tracking data and carries a
 confidence score; when the data can't support a number, the overlay says so instead of guessing.
 
-> **Status: Milestone 1 of 9 complete.** Video round trip with exact timing, camera-cut detection, segment
-> classification (game view, close-up, crowd, graphic, replay), slow-motion scoring and the broadcast-graphics mask.
-> Detection and tracking arrive in Milestone 2. See [Roadmap](#roadmap).
+> **Status: Milestone 2 of 9 complete.** Video round trip with exact timing, camera-cut detection, segment
+> classification, broadcast-graphics mask (Milestone 1), plus player detection, camera-motion-compensated tracking,
+> referee separation, team colours and foot markers (Milestone 2). Field mapping arrives in Milestone 3.
+> See [Roadmap](#roadmap).
 
 ## Installation
 
@@ -19,11 +20,13 @@ brew install python@3.11 ffmpeg
 git clone https://github.com/faizasim06-ops/nfl-analyzer.git
 cd nfl-analyzer
 make setup          # creates .venv and installs pinned dependencies (requirements.txt)
-make test           # 22 tests, about 10 seconds
+make setup-ml       # adds PyTorch, Ultralytics, lap, scikit-learn (about 1 GB on macOS)
+make test           # 34 tests, about 30 seconds
 ```
 
-Hardware is detected automatically (CUDA, Apple Metal/MPS, or CPU). From Milestone 2 the detection models need
-PyTorch: `make setup-ml`.
+Hardware is detected automatically (CUDA, Apple Metal/MPS, or CPU). Without the ML extras the tool still runs Stage 0
+and renders the clip; the overlay then says tracking is unavailable. The first analysis downloads the YOLO26 person
+detector weights (yolo26n about 5 MB, yolo26s about 20 MB) into `weights/`.
 
 ## Usage
 
@@ -39,6 +42,7 @@ Writes `output.mp4` (the annotated clip) and `output_report.json`. Useful option
 | `--device cuda\|mps\|cpu` | Override hardware detection |
 | `--no-cache` | Recompute every stage (otherwise reused from `.cache/`) |
 | `--no-debug-segments`, `--no-status-tag`, `--no-graphics-mask-outline` | Hide individual overlay elements |
+| `--no-foot-markers`, `--no-debug-track-ids` | Hide player markers or the debug track ID labels |
 | `-v` | Log each stage's decisions |
 
 `python -m nflclip probe clip.mp4` prints the clip's metadata and detected segments as JSON without rendering.
@@ -69,7 +73,10 @@ nflclip/
   render/          drawing primitives (resolution scaling, anti-aliasing, panels) and overlays
   export/          encoder with exact PTS, audio remux, ffprobe verification
   utils/           hashing, cache, hardware detection
-  detect/ track/ teams/ field/ ball/ pose/ presnap/ qb_vision/ metrics/ grading/   (later milestones)
+  detect/          Stage 1: person detector, field hull, jersey and referee appearance cues
+  track/           Stage 2: camera motion, BoT-SORT wrapper, stitching, interpolation, smoothing
+  teams/           Stage 3: team clustering, display colours
+  field/ ball/ pose/ presnap/ qb_vision/ metrics/ grading/   (later milestones)
 config/            pipeline.yaml (every threshold), theme.yaml (overlay look and toggles), grading.yaml (later)
 scripts/           synthetic test-clip generator; dataset, fine-tuning and evaluation scripts (later)
 tests/             pytest: unit tests for the maths, end-to-end round trips on generated clips
@@ -95,6 +102,30 @@ wide in a single decoding pass, so memory use doesn't grow with clip length.
 | **Replay** | 0.55 × slow-motion score + 0.35 if a short full-screen graphic (wipe) is adjacent + 0.20 if bounded by a gradual transition. Replays show "Replay — analysis paused". |
 | **Graphics mask** | Pixels that stay constant while the scene moves and are consistently edges, near the frame border, with edges in both directions (text and logos; a straight static sideline is rejected). Skipped when the camera barely moves, because then everything is static. |
 
+## Stages 1 to 3: detection, tracking, teams
+
+| Step | Method |
+| --- | --- |
+| **Detection** | Ultralytics YOLO26 "person" class. `--fast`: yolo26n at 960 px on every 2nd frame; `--quality`: yolo26s at 1280 px on every frame. Low confidence threshold (0.10) so partly hidden linemen survive; boxes are then filtered by size, by the field area (convex hull of the grass, so sideline crowds drop out) and by the graphics mask (a detection whose feet fall in the score bug, or that a graphic mostly covers, is ignored). Only game-view segments are processed. |
+| **Camera motion** | Corners on the background (players masked out), Lucas-Kanade optical flow, then a RANSAC similarity transform per frame. Chained to the first frame of the segment, this gives "stabilised" coordinates in which a standing player stays put while the camera pans and zooms. |
+| **Tracking** | BoT-SORT (Ultralytics implementation) with our precomputed camera motion in place of its own. Afterwards, in stabilised coordinates: fragments are stitched when the gap is short, the distance is reachable at sprint speed and the jersey colour histograms agree; gaps up to 0.6 s are interpolated (and marked as not detected in the report); positions are smoothed with a Savitzky-Golay filter over 0.3 s; tracks shorter than 0.5 s are dropped. |
+| **Referees** | A striped-shirt score from three conditions: the torso is achromatic, it has both black and white parts, and the column means vary (vertical stripes; black jerseys with white numbers fail this). |
+| **Teams** | Per track, the median non-grass torso colour (taken in RGB, clustered in CIE Lab) is split into two teams with k-means. Team confidence is 1 − d_own / d_other. Display colours keep the jersey hue with bounded saturation and brightness; black or white jerseys use their coloured trim if visible, otherwise soft white or slate. The two display colours are kept at least ΔE 25 apart. |
+| **Markers** | Anti-aliased, semi-transparent ellipses under each player's feet, sized from the box (capped at half the box height so merged pile boxes don't produce giant rings), fading in and out over 8 frames. |
+
+## Known limitations (Milestone 2)
+
+* Everything is still in **screen space**: no field coordinates, so no yards or speeds yet (Milestone 3).
+* Painted end zones aren't counted as field, so an end-zone camera angle full of blue or red paint can be classified
+  as crowd and gets no tracking.
+* Piles merge several players into one box; tracks there fragment and swap. The helmet detector planned for later
+  milestones addresses this.
+* Referee detection is unreliable at All-22 distance (stripes are 1 to 2 pixels wide). A fine-tuned referee class is
+  planned.
+* Team 0 / team 1 labels are per camera segment; linking them across cuts comes with offense/defense detection.
+* Speed on CPU (4-core test machine, `--fast`): about 3 seconds of processing per second of 1080p30 video, 1.1 s per
+  second at 720p60 All-22. Apple MPS should be roughly 3× faster for detection.
+
 ## Known limitations (Milestone 1)
 
 * View classification uses image statistics only. Close-up versus sideline is unreliable until person detection
@@ -103,12 +134,12 @@ wide in a single decoding pass, so memory use doesn't grow with clip length.
   Harmless for analysis (tracks reset at a whip pan anyway), but the segment count overstates real cuts.
 * Field colour is tuned for green grass and turf. Unusual turf colours need `field_hsv_low/high` adjusted.
 * Speed on CPU (4-core test machine): about 1.3 to 1.5 seconds of processing per second of video for Stage 0 plus
-  encoding, at 720p60 and 1080p30. Rendering will dominate once detection is added; `--fast` addresses that.
+  encoding, at 720p60 and 1080p30.
 
 ## Roadmap
 
 1. ✅ Skeleton, video round trip, shot boundaries, segment classification, debug overlay
-2. Detection and tracking (players, referees), smooth foot markers, team colours
+2. ✅ Detection and tracking (players, referees), smooth foot markers, team colours
 3. Field registration, line of scrimmage, mini-map, screen-space fallback
 4. Ball tracking, possession, snap / release / catch / end-of-play events, timeline bar
 5. Metrics with confidence (speed, separation, pocket, pass rush, ball carrier, pursuit)

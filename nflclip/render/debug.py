@@ -28,9 +28,9 @@ def status_text(seg: Segment) -> str:
     if seg.is_replay:
         return "Replay — analysis paused"
     if seg.seg_type == SegmentType.WIDE_GAME:
-        return "Game view — analysis available"
+        return "Tracking — screen space only"
     if seg.seg_type == SegmentType.TIGHT_GAME:
-        return "Close-up — limited analysis"
+        return "Close-up — tracking only"
     return "Not a game view — analysis paused"
 
 

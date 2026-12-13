@@ -124,14 +124,103 @@ class ExportCfg(_Cfg):
     max_audio_duration_diff_s: float
 
 
-class ModeCfg(_Cfg):
-    detect_stride: int
+class DetectModeCfg(_Cfg):
+    model: str
+    imgsz: int
+    stride: int
+
+
+class DetectCfg(_Cfg):
+    weights_dir: str
+    fast: DetectModeCfg
+    quality: DetectModeCfg
+    conf: float
+    iou: float
+    batch: int
+    max_det: int
+    min_box_h_frac: float
+    max_box_h_frac: float
+    field_close_frac: float
+    field_margin_frac: float
+    graphics_overlap_max: float
+    field_mask_frames: int
+
+    def mode(self, mode: Mode) -> DetectModeCfg:
+        return self.fast if mode == "fast" else self.quality
+
+
+class RefereeCfg(_Cfg):
+    torso_x: tuple[float, float]
+    torso_y: tuple[float, float]
+    max_saturation: int
+    dark_max_value: int
+    bright_min_value: int
+    achromatic_lo: float
+    achromatic_hi: float
+    min_dark_frac: float
+    min_bright_frac: float
+    column_var_lo: float
+    column_var_hi: float
+    threshold: float
+
+
+class CameraMotionCfg(_Cfg):
+    width: int
+    max_corners: int
+    quality_level: float
+    min_distance: int
+    ransac_px: float
+    min_inliers: int
+
+
+class StitchCfg(_Cfg):
+    max_gap_s: float
+    max_speed_h_per_s: float
+    min_appearance_sim: float
+
+
+class TrackCfg(_Cfg):
+    track_high_thresh: float
+    track_low_thresh: float
+    new_track_thresh: float
+    match_thresh: float
+    lost_buffer_s: float
+    camera_motion: CameraMotionCfg
+    stitch: StitchCfg
+    interpolate_max_gap_s: float
+    smooth_window_s: float
+    smooth_polyorder: int
+    min_track_s: float
+
+
+class TeamsCfg(_Cfg):
+    samples_per_track: int
+    torso_x: tuple[float, float]
+    torso_y: tuple[float, float]
+    min_pixels: int
+    min_tracks: int
+    min_confidence: float
+    display_sat_min: float
+    display_sat_max: float
+    display_val_min: float
+    display_val_max: float
+    min_display_delta_e: float
+    jersey_chroma_min: float
+    accent_chroma_min: float
+    accent_min_frac: float
+    light_jersey_l: float
+    light_jersey_chroma_max: float
+    light_display_rgb: tuple[int, int, int]
+    dark_display_rgb: tuple[int, int, int]
 
 
 class PipelineConfig(_Cfg):
     ingest: IngestCfg
     export: ExportCfg
-    modes: dict[str, ModeCfg]
+    detect: DetectCfg
+    referee: RefereeCfg
+    track: TrackCfg
+    teams: TeamsCfg
 
     def fingerprint(self, *sections: str) -> str:
         """Short hash of the given config sections, used as part of cache keys."""
@@ -170,6 +259,7 @@ class SizesCfg(_Cfg):
     panel_pad_x: float
     panel_pad_y: float
     line_width: float
+    marker_max_aspect: float
     font_title: float
     font_body: float
     font_small: float
