@@ -3,7 +3,7 @@ PYTHON ?= python3.11
 VENV   ?= .venv
 BIN    := $(VENV)/bin
 
-.PHONY: help setup setup-ml test lint synthetic demo lock clean
+.PHONY: help setup setup-ml test lint synthetic demo helmet lock clean
 
 help:
 	@echo "make setup      Create .venv (Python 3.11) and install pinned dependencies"
@@ -12,6 +12,7 @@ help:
 	@echo "make lint       Run ruff"
 	@echo "make synthetic  Generate synthetic test clips in tests/data/synthetic"
 	@echo "make demo CLIP=path/to/clip.mp4   Analyse one clip into out/"
+	@echo "make helmet     Download the NFL helmet dataset and fine-tune the helmet detector (needs ROBOFLOW_API_KEY)"
 
 setup:
 	@command -v ffmpeg >/dev/null || { echo "ffmpeg is required: brew install ffmpeg (macOS) or apt install ffmpeg"; exit 1; }
@@ -36,6 +37,9 @@ demo:
 	@test -n "$(CLIP)" || { echo "usage: make demo CLIP=path/to/clip.mp4"; exit 1; }
 	mkdir -p out
 	$(BIN)/python -m nflclip analyze "$(CLIP)" -o "out/$$(basename "$(CLIP)" | sed 's/\.[^.]*$$//')_annotated.mp4" -v
+
+helmet:
+	$(BIN)/python scripts/train_helmet_detector.py all --install-to weights/yolo26n-helmet.pt
 
 lock:
 	$(BIN)/pip freeze --exclude-editable > requirements.lock.txt
