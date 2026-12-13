@@ -19,7 +19,8 @@ from nflclip.utils.device import describe_hardware
 
 app = typer.Typer(add_completion=False, help="NFL Clip Analyzer: analytical overlays for NFL game clips.")
 
-STAGE_LABELS = {"ingest": "Analysing clip", "detect": "Detecting players", "render": "Rendering overlay"}
+STAGE_LABELS = {"ingest": "Analysing clip", "detect": "Detecting players", "field": "Mapping the field",
+                "render": "Rendering overlay"}
 
 
 class _Progress:
@@ -71,6 +72,12 @@ def analyze_cmd(
         "--foot-markers/--no-foot-markers", help="Team-coloured markers under players.")] = None,
     debug_track_ids: Annotated[bool | None, typer.Option(
         "--debug-track-ids/--no-debug-track-ids", help="Track ID next to each marker.")] = None,
+    field_lines: Annotated[bool | None, typer.Option(
+        "--field-lines/--no-field-lines", help="Projected yard lines (registration check).")] = None,
+    line_of_scrimmage: Annotated[bool | None, typer.Option(
+        "--line-of-scrimmage/--no-line-of-scrimmage", help="Line of scrimmage on mapped frames.")] = None,
+    minimap: Annotated[bool | None, typer.Option(
+        "--minimap/--no-minimap", help="Top-down mini-map of all players (mapped frames).")] = None,
     verbose: Annotated[bool, typer.Option("-v", "--verbose")] = False,
 ) -> None:
     """Analyse a clip and write the annotated video plus a JSON report."""
@@ -83,7 +90,8 @@ def analyze_cmd(
         k: v for k, v in {
             "debug_segments": debug_segments, "status_tag": status_tag,
             "graphics_mask_outline": graphics_mask_outline, "foot_markers": foot_markers,
-            "debug_track_ids": debug_track_ids,
+            "debug_track_ids": debug_track_ids, "field_lines": field_lines,
+            "line_of_scrimmage": line_of_scrimmage, "minimap": minimap,
         }.items() if v is not None
     }
     typer.echo(f"Hardware: {dev_hint}. Mode: {mode}.")
@@ -111,12 +119,20 @@ def analyze_cmd(
     )
     typer.echo(f"Report: {result.report}")
     tr = result.tracking
-    typer.echo(f"Tracks: {len(tr.tracks)} ({sum(t.role == 'referee' for t in tr.tracks)} referees), "
+    typer.echo(f"Tracks: {len(tr.tracks)} ({sum(t.role == 'referee' for t in tr.tracks)} referees, "
+               f"{sum(t.role == 'off_field' for t in tr.tracks)} off field), "
                f"detector {tr.detector}, stride {tr.detect_stride}")
+    fields = {f.segment: f for f in result.field.segments}
     for s in result.ingest.segments:
+        f = fields.get(s.index)
+        fdesc = ""
+        if f is not None:
+            fdesc = f"  field {f.status.value} {100 * f.mapped_fraction:.0f}%"
+            if f.los_x is not None:
+                fdesc += f", LOS x={f.los_x:.1f} yd"
         typer.echo(
             f"  segment {s.index + 1}: {s.start_s:6.2f}-{s.end_s:6.2f}s  {s.seg_type.value:<11} "
-            f"conf {s.type_confidence:.2f}  slowmo {s.slowmo_score:.2f}{'  REPLAY' if s.is_replay else ''}"
+            f"conf {s.type_confidence:.2f}  slowmo {s.slowmo_score:.2f}{'  REPLAY' if s.is_replay else ''}{fdesc}"
         )
 
 

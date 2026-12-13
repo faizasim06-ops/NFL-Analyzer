@@ -77,6 +77,74 @@ def place_in_corner(
     return best
 
 
+class Layout:
+    """Shared screen layout for panels, so overlay elements never cover each other.
+
+    Each panel reserves a slot once per clip, in the order the overlays ask for
+    them. A slot is a corner position that avoids the graphics mask and every
+    slot reserved before it. When a corner is taken, the panel is stacked next
+    to the panels already there. Slots stay put for the whole clip so panels
+    don't jump around.
+    """
+
+    def __init__(self, style: Style, blocked: list[Rect]) -> None:
+        self.style = style
+        self.graphics = list(blocked)
+        self.reserved: list[Rect] = []
+        self._slots: dict[str, tuple[str, Rect]] = {}
+
+    def _overlap(self, box: tuple[int, int, int, int]) -> int:
+        return sum(
+            max(0, min(box[2], r.x + r.w) - max(box[0], r.x)) * max(0, min(box[3], r.y + r.h) - max(box[1], r.y))
+            for r in [*self.graphics, *self.reserved]
+        )
+
+    def reserve(self, name: str, size: tuple[int, int], prefer: tuple[str, ...]) -> None:
+        """Reserve a slot big enough for ``size`` (the largest the panel will get)."""
+        if name in self._slots:
+            return
+        st = self.style
+        w, h = size
+        m, gap = st.px(st.theme.sizes.margin), st.px(st.theme.sizes.margin) // 2
+        W, H = st.width, st.height
+        best: tuple[int, str, int, int] | None = None
+        for corner in prefer:
+            x = m if corner[1] == "l" else W - m - w
+            top = corner[0] == "t"
+            y = m if top else H - m - h
+            # Walk away from the corner past whatever is in the way (panels or graphics).
+            for _ in range(8):
+                if y < 0 or y + h > H:
+                    break
+                box = (x, y, x + w, y + h)
+                ov = self._overlap(box)
+                if ov == 0:
+                    best = (0, corner, x, y)
+                    break
+                if best is None or ov < best[0]:
+                    best = (ov, corner, x, y)
+                hits = [r for r in [*self.graphics, *self.reserved] if _overlaps(box, r)]
+                y = (max(r.y + r.h for r in hits) + gap) if top else (min(r.y for r in hits) - gap - h)
+            if best is not None and best[0] == 0:
+                break
+        assert best is not None
+        _, corner, x, y = best
+        rect = Rect(x=x, y=y, w=w, h=h)
+        self.reserved.append(rect)
+        self._slots[name] = (corner, rect)
+
+    def place(self, name: str, size: tuple[int, int]) -> tuple[int, int]:
+        """Top-left position for a panel of ``size`` in its slot, anchored to the slot's corner."""
+        corner, r = self._slots[name]
+        w, h = size
+        x = r.x if corner[1] == "l" else r.x + r.w - w
+        y = r.y if corner[0] == "t" else r.y + r.h - h
+        return x, y
+
+    def has(self, name: str) -> bool:
+        return name in self._slots
+
+
 def composite(frame_bgr: np.ndarray, layer: Image.Image, xy: tuple[int, int]) -> None:
     """Alpha-blend an RGBA ``layer`` onto ``frame_bgr`` in place at ``xy`` (clipped to the frame)."""
     H, W = frame_bgr.shape[:2]

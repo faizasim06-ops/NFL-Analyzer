@@ -1,9 +1,11 @@
 """Player foot markers: a thin ellipse under each tracked person, in team colour.
 
-Markers sit at the feet so they never cover a body. Until field registration
-(Milestone 3) they are drawn in screen space: a flat ellipse sized from the
-player's box. Each marker fades in and out over ``fade_frames`` at the start and
-end of its track instead of popping.
+Markers sit at the feet so they never cover a body. On frames with a field
+registration they are circles of fixed size *on the field*, projected through
+the homography, so they look painted on the grass and shrink with distance.
+Elsewhere they fall back to a flat screen-space ellipse sized from the box.
+Each marker fades in and out over ``fade_frames`` at the start and end of its
+track instead of popping.
 
 Colours: team display colour when the team is known with enough confidence,
 neutral grey otherwise; referees get a smaller, lighter neutral ring.
@@ -20,6 +22,8 @@ from PIL import Image, ImageDraw
 
 from nflclip.models import TrackingResult, TrackRole, TrackSummary
 from nflclip.render.compose import composite
+from nflclip.render.draw import blend_polygon
+from nflclip.render.field import oriented_inverse
 from nflclip.render.style import Style, text_features
 
 NEUTRAL = (170, 177, 188)
@@ -28,8 +32,13 @@ SHIFT = 4  # cv2 sub-pixel precision bits
 _SUB = 1 << SHIFT
 
 
+_CIRCLE = np.stack([np.cos(np.linspace(0, 2 * np.pi, 36, endpoint=False)),
+                    np.sin(np.linspace(0, 2 * np.pi, 36, endpoint=False))], axis=1)
+
+
 class MarkerOverlay:
-    def __init__(self, style: Style, points: pd.DataFrame, tracking: TrackingResult, elements: dict[str, bool]):
+    def __init__(self, style: Style, points: pd.DataFrame, tracking: TrackingResult, elements: dict[str, bool],
+                 homographies: dict[int, np.ndarray] | None = None):
         self.style = style
         self.elements = elements
         self.fade = max(1, style.theme.animation.fade_frames)
@@ -40,6 +49,8 @@ class MarkerOverlay:
         }
         self.line_w = max(1.0, style.theme.sizes.line_width * style.scale)
         self.max_aspect = style.theme.sizes.marker_max_aspect
+        self.H = homographies or {}
+        self._inv: dict[int, np.ndarray] = {}
 
     def _colour(self, t: TrackSummary | None) -> tuple[int, int, int]:
         if t is None:
@@ -80,6 +91,29 @@ class MarkerOverlay:
         roi = img[Y0:Y1, X0:X1].astype(np.float32)
         img[Y0:Y1, X0:X1] = (roi * (1 - m) + bgr * m + 0.5).astype(np.uint8)
 
+    def _field_marker(self, img: np.ndarray, frame: int, fx: float, fy: float, rgb: tuple[int, int, int],
+                      alpha: float, ref: bool) -> bool:
+        """Draw a marker as a circle on the field. Returns False when the frame isn't registered."""
+        h = self.H.get(frame)
+        if h is None:
+            return False
+        g = self._inv.get(frame)
+        if g is None:
+            g = oriented_inverse(h, img.shape[1], img.shape[0])
+            self._inv = {frame: g}  # frames are rendered in order; keep one
+        p = h @ np.array([fx, fy, 1.0])
+        if abs(p[2]) < 1e-12:
+            return False
+        c = p[:2] / p[2]
+        fd = self.style.theme.field
+        r = fd.referee_radius_yd if ref else fd.marker_radius_yd
+        ring = (c + r * _CIRCLE) @ g[:, :2].T + g[:, 2]
+        if (ring[:, 2] <= 0).any():
+            return False
+        pts = ring[:, :2] / ring[:, 2:3]
+        blend_polygon(img, pts, rgb, 0.22 * alpha, 0.95 * alpha, self.line_w)
+        return True
+
     @lru_cache(maxsize=512)  # noqa: B019  (one overlay per run; cache is bounded)
     def _id_label(self, text: str) -> Image.Image:
         st = self.style
@@ -100,13 +134,16 @@ class MarkerOverlay:
         show_ids = self.elements.get("debug_track_ids", False)
         for r in rows.itertuples():
             t = self.tracks.get(int(r.track_id))
+            if t is not None and t.role == TrackRole.OFF_FIELD:
+                continue
             alpha = self._alpha(t, frame)
             if alpha <= 0:
                 continue
             ref = t is not None and t.role == TrackRole.REFEREE
             # Merged boxes (piles, two players side by side) are wider than one body; cap by height.
             w = min(r.x2 - r.x1, self.max_aspect * (r.y2 - r.y1))
-            self._draw_marker(img, r.foot_x, r.foot_y, w, self._colour(t), alpha, ref)
+            if not self._field_marker(img, frame, r.foot_x, r.foot_y, self._colour(t), alpha, ref):
+                self._draw_marker(img, r.foot_x, r.foot_y, w, self._colour(t), alpha, ref)
             if show_ids and alpha > 0.5:
                 lab = self._id_label(("R" if ref else "") + str(int(r.track_id)))
                 composite(img, lab, (int(r.foot_x + 0.62 * w + self.style.px(4)), int(r.foot_y - lab.height / 2)))

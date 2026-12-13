@@ -223,6 +223,7 @@ class VerificationReport(_Model):
 class TrackRole(StrEnum):
     PLAYER = "player"
     REFEREE = "referee"
+    OFF_FIELD = "off_field"  # mapped position mostly outside the sidelines (photographers, staff)
 
 
 class TeamColor(_Model):
@@ -265,3 +266,40 @@ class TrackingResult(_Model):
     detect_stride: int
     segments: list[SegmentTracking] = Field(default_factory=list)
     tracks: list[TrackSummary] = Field(default_factory=list)
+
+
+class FieldStatus(StrEnum):
+    MAPPED = "mapped"            # most game-view frames have a good registration
+    PARTIAL = "partial"          # some frames mapped, the rest screen space
+    UNAVAILABLE = "unavailable"  # screen space only
+
+
+class FieldSegment(_Model):
+    """Field registration summary for one segment (Stage 4)."""
+
+    segment: int
+    status: FieldStatus = FieldStatus.UNAVAILABLE
+    mapped_fraction: float = Field(0.0, description="Share of the segment's frames with a usable homography.")
+    mean_quality: float = Field(0.0, description="Mean registration quality (0..1) over mapped frames.")
+    keyframes: int = 0
+    good_keyframes: int = 0
+    median_rms_yd: float | None = Field(None, description="Median reprojection error of fresh fits, yards.")
+    x_reference: str = Field(
+        "relative",
+        description="Field x is relative: x = 0 is the first yard line found in the segment, not a goal line.",
+    )
+    los_x: float | None = Field(None, description="Line of scrimmage, field x (yards, relative).")
+    los_frame: int | None = Field(None, description="Frame the line of scrimmage was measured on (pre-snap).")
+    los_confidence: float = 0.0
+    offense_team: int | None = Field(None, description="Team id (this segment's) on offense, if determined.")
+    play_direction: int = Field(0, description="+1: offense moves towards +x, -1: towards -x, 0: unknown.")
+    direction_confidence: float = 0.0
+    note: str = ""
+
+
+class FieldResult(_Model):
+    """Stage 4 summary; per-frame homographies live in the field_frames table."""
+
+    length_yd: float
+    width_yd: float
+    segments: list[FieldSegment] = Field(default_factory=list)

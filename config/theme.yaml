@@ -19,6 +19,7 @@ colors:
   good: [92, 196, 128, 255]          # only for meaning: separation won, correct read
   bad: [232, 93, 87, 255]            # only for meaning: pressure, beaten block
   graphics_mask: [255, 255, 255, 90]
+  line_of_scrimmage: [94, 182, 255, 210]   # accent blue, slightly translucent
 
 sizes:
   margin: 28
@@ -35,6 +36,19 @@ sizes:
 animation:
   fade_frames: 8
 
+field:
+  width_yd: 53.333
+  grid_alpha: 0.45          # projected yard lines (registration check)
+  marker_radius_yd: 0.8     # foot marker radius on registered frames (painted on the grass)
+  referee_radius_yd: 0.65
+
+minimap:
+  width: 300                # px at the 1080 reference, field window only
+  pad: 10
+  window_yd: 50             # yards of field shown, centred on the line of scrimmage
+  dot_radius: 4.5
+  opacity: 0.88             # more opaque than text panels: the video behind would read as field marks
+
 elements:
   # Every overlay element can be toggled here and from the command line.
   debug_segments: true
@@ -42,3 +56,6 @@ elements:
   status_tag: true
   foot_markers: true
   debug_track_ids: true     # Milestone 2 debug aid: track ID next to each marker
+  field_lines: true         # Milestone 3 check: projected yard lines must sit on the painted ones
+  line_of_scrimmage: true
+  minimap: false            # off by default; --minimap turns it on

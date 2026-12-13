@@ -161,3 +161,11 @@ def test_tinted_white_jersey_still_reads_as_white():
     assert lab_to_rgb(white) == pytest.approx(CFG.teams.light_display_rgb, abs=3)
     r, g, b = lab_to_rgb(blue)
     assert b > r and b > g
+
+
+def test_only_one_team_is_white():
+    # Bengals black (white numbers, orange trim) averaged to mid grey next to Ravens white.
+    white, black = display_colours(np.array([[83.6, 2.6, 1.6], [50.5, 6.6, 4.6]]), [None, (40.0, 50.0)], CFG)
+    assert lab_to_rgb(white) == pytest.approx(CFG.teams.light_display_rgb, abs=3)
+    r, g, b = lab_to_rgb(black)
+    assert r > b  # orange trim, not a second white

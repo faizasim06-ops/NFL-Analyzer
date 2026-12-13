@@ -130,6 +130,21 @@ class DetectModeCfg(_Cfg):
     stride: int
 
 
+class HelmetCfg(_Cfg):
+    enabled: bool
+    model: str
+    imgsz: int
+    conf: float
+    min_conf: float
+    top_slack: float
+    head_zone: float
+    body_width_helmets: float
+    body_height_helmets: float
+    add_lone_helmets: bool
+    lone_min_conf: float
+    lone_conf_factor: float
+
+
 class DetectCfg(_Cfg):
     weights_dir: str
     fast: DetectModeCfg
@@ -144,6 +159,7 @@ class DetectCfg(_Cfg):
     field_margin_frac: float
     graphics_overlap_max: float
     field_mask_frames: int
+    helmets: HelmetCfg
 
     def mode(self, mode: Mode) -> DetectModeCfg:
         return self.fast if mode == "fast" else self.quality
@@ -214,6 +230,122 @@ class TeamsCfg(_Cfg):
     dark_display_rgb: tuple[int, int, int]
 
 
+class FieldWhiteCfg(_Cfg):
+    tophat_px: int
+    tophat_min: int
+    max_saturation: int
+
+
+class FieldHoughCfg(_Cfg):
+    threshold: int
+    min_length_frac: float
+    max_gap_px: int
+
+
+class FieldVpCfg(_Cfg):
+    angle_tol_deg: float
+    iterations: int
+    min_support_segments: int
+
+
+class FieldHashCfg(_Cfg):
+    min_area: int
+    max_len_frac: float
+    min_elongation: float
+    max_blob_frac: float
+    min_blob_fill: float
+    angle_tol_deg: float
+    row_tol_px: float
+    row_min_marks: int
+    row_iterations: int
+    max_rows: int
+    min_row_angle_deg: float
+    row_match_px: float
+    row_merge_px: float
+
+
+class FieldFitCfg(_Cfg):
+    max_line_resid_yd: float
+    min_yard_lines: int
+    max_gap: int
+    snap_tol_yd: float
+    lattice_tol_yd: float
+    min_lattice_score: float
+    min_lattice_marks: int
+    label_tol: float
+    min_plausibility: float
+    hash_pair_prior: float
+    min_spacing_ratio: float
+    extra_row_mark_bonus: float
+    extra_row_max_marks: int
+    extra_row_tol_yd: float
+    feet_on_field_bonus: float
+    missing_row_penalty: float
+    missing_row_min_marks: float
+    missing_row_frac: float
+
+
+class FieldQualityCfg(_Cfg):
+    good_rms_yd: float
+    bad_rms_yd: float
+    min_points: int
+    full_points: int
+    two_row_cap: float
+    threshold: float
+
+
+class FieldTemporalCfg(_Cfg):
+    keyframe_every_s: float
+    max_hold_s: float
+    smooth_s: float
+    min_keyframes: int
+    outlier_yd: float
+    hold_decay: float
+    still_hold_s: float
+    still_px: float
+
+
+class FieldOffFieldCfg(_Cfg):
+    margin_yd: float
+    min_points: int
+    min_fraction: float
+
+
+class FieldCfg(_Cfg):
+    length: float
+    width: float
+    hash_y: tuple[float, float]
+    sideline_mark_y: float
+    yard_line_spacing: float
+    analysis_width: int
+    person_pad_frac: float
+    mapped_fraction: float
+    yard_merge_frac: float
+    yard_min_support_frac: float
+    off_field: FieldOffFieldCfg
+    white: FieldWhiteCfg
+    hough: FieldHoughCfg
+    vp: FieldVpCfg
+    hash: FieldHashCfg
+    fit: FieldFitCfg
+    quality: FieldQualityCfg
+    temporal: FieldTemporalCfg
+
+
+class ScrimmageCfg(_Cfg):
+    speed_window_s: float
+    min_players: int
+    still_speed: float
+    presnap_min_s: float
+    snap_speed: float
+    snap_within_s: float
+    front_quantile: float
+    max_neutral_yd: float
+    min_confidence: float
+    on_line_yd: float
+    on_line_margin: float
+
+
 class PipelineConfig(_Cfg):
     ingest: IngestCfg
     export: ExportCfg
@@ -221,6 +353,8 @@ class PipelineConfig(_Cfg):
     referee: RefereeCfg
     track: TrackCfg
     teams: TeamsCfg
+    field: FieldCfg
+    scrimmage: ScrimmageCfg
 
     def fingerprint(self, *sections: str) -> str:
         """Short hash of the given config sections, used as part of cache keys."""
@@ -251,6 +385,7 @@ class ColorsCfg(_Cfg):
     good: RGBA
     bad: RGBA
     graphics_mask: RGBA
+    line_of_scrimmage: RGBA
 
 
 class SizesCfg(_Cfg):
@@ -270,12 +405,29 @@ class AnimationCfg(_Cfg):
     fade_frames: int
 
 
+class FieldDrawCfg(_Cfg):
+    width_yd: float
+    grid_alpha: float
+    marker_radius_yd: float
+    referee_radius_yd: float
+
+
+class MinimapCfg(_Cfg):
+    width: float
+    pad: float
+    window_yd: float
+    dot_radius: float
+    opacity: float
+
+
 class ThemeConfig(_Cfg):
     reference_short_side: int
     fonts: FontsCfg
     colors: ColorsCfg
     sizes: SizesCfg
     animation: AnimationCfg
+    field: FieldDrawCfg
+    minimap: MinimapCfg
     elements: dict[str, bool]
 
     def font_path(self, weight: Literal["regular", "medium", "semibold"]) -> Path:

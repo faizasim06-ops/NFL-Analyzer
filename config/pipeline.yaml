@@ -177,6 +177,21 @@ detect:
   graphics_overlap_max: 0.5     # drop a box when graphics cover more than this share of it
   # Fraction of the field mask sampled per segment for the hull (frames).
   field_mask_frames: 5
+  # Pile splitting with the fine-tuned helmet detector (scripts/train_helmet_detector.py).
+  # Skipped automatically when the weights file isn't in weights_dir.
+  helmets:
+    enabled: true
+    model: yolo26n-helmet.pt
+    imgsz: 960
+    conf: 0.25
+    min_conf: 0.35          # helmets used to split a box
+    top_slack: 0.05         # helmet centre may sit this far (x box height) above the box
+    head_zone: 0.40         # ... and down to this far into the box
+    body_width_helmets: 2.6 # one player's width, in helmet heights
+    body_height_helmets: 7.0  # one player's height, in helmet heights (lone helmets)
+    add_lone_helmets: true
+    lone_min_conf: 0.55     # a helmet without any person box must be this clear
+    lone_conf_factor: 0.6   # box confidence = helmet confidence x this
 
 referee:
   # Striped-shirt score from the torso crop (see detect/appearance.py: referee_score).
@@ -246,3 +261,112 @@ teams:
   light_jersey_chroma_max: 16   # tinted whites (blue end zone behind, blue numbers) stay below this
   light_display_rgb: [228, 232, 238]
   dark_display_rgb: [122, 142, 172]
+
+# ---------------------------------------------------------------------------
+# Stage 4: field registration (pixels -> yards). See nflclip/field/.
+field:
+  # Field geometry in yards (NFL). x runs along the field, y across it from the
+  # near sideline. Hash marks are 70 ft 9 in from each sideline.
+  length: 120.0
+  width: 53.333
+  hash_y: [23.583, 29.75]
+  # 1-yard tick marks along each sideline: centre this far inside the field (yards).
+  sideline_mark_y: 0.33
+  yard_line_spacing: 5.0
+  # People whose mapped feet are mostly outside the sidelines (photographers, coaches,
+  # staff) get the off_field role: no marker, not on the mini-map, not used for the LOS.
+  off_field:
+    margin_yd: 1.0       # allowed this far outside the sideline (players step out)
+    min_points: 5        # mapped samples needed before deciding
+    min_fraction: 0.6    # share of samples outside needed
+  # Line finding runs on frames resized to this width (pixels).
+  analysis_width: 960
+  # Player boxes are masked out (grown by this fraction of their height) so jerseys,
+  # numbers and white pants don't produce line segments.
+  person_pad_frac: 0.08
+  # A segment counts as "mapped" when at least this share of its frames is registered.
+  mapped_fraction: 0.6
+  # Yard-line segments closer than this (fraction of width, along a reference line)
+  # are the same painted line.
+  yard_merge_frac: 0.012
+  # A yard line needs at least this much total segment length (fraction of width).
+  yard_min_support_frac: 0.10
+  white:
+    tophat_px: 15          # top-hat kernel: lines thinner than this are kept
+    tophat_min: 30         # brighter than the surroundings by at least this (0..255)
+    max_saturation: 70     # painted lines are white (low saturation)
+  hough:
+    threshold: 40
+    min_length_frac: 0.06
+    max_gap_px: 8
+  vp:
+    angle_tol_deg: 1.5     # segment counts for a vanishing point within this angle
+    iterations: 400
+    min_support_segments: 3
+  hash:
+    min_area: 4            # pixels
+    max_len_frac: 0.05     # longer blobs are not hash marks
+    min_elongation: 4.0    # eigenvalue ratio
+    max_blob_frac: 0.014   # compact dots up to this size (fraction of width) also count as marks
+    min_blob_fill: 0.5     # ... when they fill this share of their bounding box
+    angle_tol_deg: 12      # hash marks point at the yard-line vanishing point
+    row_tol_px: 2.5        # hash centre to row line distance
+    row_min_marks: 5
+    row_iterations: 300
+    max_rows: 4
+    min_row_angle_deg: 20  # a row is not parallel to the yard lines
+    row_match_px: 6        # hash centre to row distance when matching marks
+    row_merge_px: 4        # two rows this close (median mark distance) are one bent row
+  fit:
+    max_line_resid_yd: 0.8 # every yard-line crossing must fit within this (yards)
+    min_yard_lines: 2
+    max_gap: 3             # at most this many hidden yard lines between two found ones
+    snap_tol_yd: 0.3       # a hash mark is used as a point when it projects this close to a real mark
+    lattice_tol_yd: 0.25    # a mark counts as on the 1-yard lattice within this distance
+    min_lattice_score: 0.5  # share of a row's marks on the lattice for the row to be used
+    min_lattice_marks: 4
+    label_tol: 0.08         # max relative-spacing error when identifying 3+ rows
+    min_plausibility: 0.3   # two-row fits: minimum camera plausibility (0..1)
+    hash_pair_prior: 0.1    # two-row fits: preference for reading the rows as the two hash rows
+    # Two-row fits: each loose mark that lands on one of the other two rows adds this to the
+    # labelling's score (players lined up on a hash row hide most of it, but not all).
+    extra_row_mark_bonus: 0.15
+    extra_row_max_marks: 4
+    extra_row_tol_yd: 1.0     # looser across the field: two rows fix the depth scale only roughly
+    feet_on_field_bonus: 0.5  # two-row fits: bonus x share of players' feet the reading puts inside the sidelines
+    # Two-row fits: penalty per row the reading predicts across open grass where no marks are seen
+    # (at least missing_row_min_marks expected, fewer than missing_row_frac of them found).
+    missing_row_penalty: 0.5
+    missing_row_min_marks: 6
+    missing_row_frac: 0.25
+    min_spacing_ratio: 0.55  # yard lines closer than this x median spacing: one of them is not a yard line
+  quality:
+    good_rms_yd: 0.30      # reprojection error mapping to quality 1 ...
+    bad_rms_yd: 1.00       # ... and 0
+    min_points: 6          # fewer correspondences: no registration
+    full_points: 24        # this many or more: no penalty for point count
+    two_row_cap: 0.6       # quality cap when only two rows are visible (y scale from camera model)
+    threshold: 0.45        # frames below this are "screen space only"
+  temporal:
+    keyframe_every_s: 0.2  # fresh line detection this often; camera motion fills in between
+    max_hold_s: 1.0        # how long a registration is carried without a fresh fit
+    smooth_s: 0.6          # smoothing window for the reference-to-field transform
+    min_keyframes: 2       # good keyframes a segment needs before it counts as mapped
+    outlier_yd: 1.5        # a keyframe further than this from its neighbours is dropped (yards)
+    hold_decay: 0.5        # quality falls by this share at max_hold_s from the last fresh fit
+    still_hold_s: 6.0      # ... but held this long while the camera stays still (pre-snap, players covering lines)
+    still_px: 12.0         # "still": probe points moved less than this (pixels, reference frame scale)
+
+# Line of scrimmage, offense and direction of play (nflclip/field/scrimmage.py).
+scrimmage:
+  speed_window_s: 0.2   # player speeds are median-smoothed over this window
+  min_players: 12       # a frame needs this many mapped players to judge the formation
+  still_speed: 1.2      # yd/s: median player speed below this = set formation
+  presnap_min_s: 0.4    # the set formation must last at least this long ...
+  snap_speed: 2.5       # ... and be followed by median speed above this (the snap) ...
+  snap_within_s: 1.5    # ... within this many seconds
+  front_quantile: 0.85  # "front" of a team at the line: this quantile of its x towards the other team
+  max_neutral_yd: 3.0   # fronts further apart than this lower the confidence
+  min_confidence: 0.4
+  on_line_yd: 1.5       # players within this of the line count as "on the line"
+  on_line_margin: 3     # this many more on the line = full offense confidence

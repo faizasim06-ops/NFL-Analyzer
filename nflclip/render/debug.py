@@ -11,7 +11,7 @@ from __future__ import annotations
 from PIL import Image
 
 from nflclip.models import IngestResult, Segment, SegmentType
-from nflclip.render.compose import TextLine, composite, place_in_corner, render_panel
+from nflclip.render.compose import Layout, TextLine, composite, render_panel
 from nflclip.render.style import Style, draw_rect_outline, with_alpha
 
 TYPE_LABEL = {
@@ -24,11 +24,11 @@ TYPE_LABEL = {
 }
 
 
-def status_text(seg: Segment) -> str:
+def status_text(seg: Segment, mapped: bool = False) -> str:
     if seg.is_replay:
         return "Replay — analysis paused"
     if seg.seg_type == SegmentType.WIDE_GAME:
-        return "Tracking — screen space only"
+        return "Field mapped" if mapped else "Screen space only — distances disabled"
     if seg.seg_type == SegmentType.TIGHT_GAME:
         return "Close-up — tracking only"
     return "Not a game view — analysis paused"
@@ -40,16 +40,27 @@ class DebugOverlay:
     #: Number of discrete alpha levels used for fades (panels are cached per level).
     FADE_LEVELS = 16
 
-    def __init__(self, style: Style, ingest: IngestResult, elements: dict[str, bool]) -> None:
+    def __init__(self, style: Style, ingest: IngestResult, elements: dict[str, bool],
+                 layout: Layout, mapped_frames: set[int] | None = None) -> None:
         self.style = style
+        self.mapped = mapped_frames or set()
         self.ingest = ingest
         self.elements = elements
         self.fade = max(1, style.theme.animation.fade_frames)
         self._seg_of_frame: list[int] = []
         for s in ingest.segments:
             self._seg_of_frame.extend([s.index] * s.n_frames)
-        self._cache: dict[tuple[str, int, int], Image.Image] = {}
+        self._cache: dict[tuple[str, int, int, bool], Image.Image] = {}
         self._mask_tiles: list[tuple[Image.Image, tuple[int, int]]] | None = None
+        self.layout = layout
+        # Reserve the largest size each panel can take, status tag first (it's the permanent element).
+        top = self.FADE_LEVELS
+        if elements.get("status_tag", True) and ingest.segments:
+            sizes = [self._panel("status", s, top, m).size for s in ingest.segments for m in (False, True)]
+            layout.reserve("status", (max(w for w, _ in sizes), max(h for _, h in sizes)), ("br", "bl", "tr", "tl"))
+        if elements.get("debug_segments", True) and ingest.segments:
+            sizes = [self._panel("segment", s, top).size for s in ingest.segments]
+            layout.reserve("debug", (max(w for w, _ in sizes), max(h for _, h in sizes)), ("tl", "tr", "bl", "br"))
 
     # ----------------------------------------------------------------- panels
     def _segment_lines(self, seg: Segment) -> list[TextLine]:
@@ -65,14 +76,14 @@ class DebugOverlay:
         ]
         return lines
 
-    def _panel(self, kind: str, seg: Segment, level: int) -> Image.Image:
-        key = (kind, seg.index, level)
+    def _panel(self, kind: str, seg: Segment, level: int, mapped: bool = False) -> Image.Image:
+        key = (kind, seg.index, level, mapped)
         if key not in self._cache:
             alpha = level / self.FADE_LEVELS
             if kind == "segment":
                 img = render_panel(self.style, self._segment_lines(seg), alpha)
             else:
-                img = render_panel(self.style, [TextLine(status_text(seg), "medium", "small")], alpha)
+                img = render_panel(self.style, [TextLine(status_text(seg, mapped), "medium", "small")], alpha)
             self._cache[key] = img
         return self._cache[key]
 
@@ -114,8 +125,8 @@ class DebugOverlay:
 
         if self.elements.get("debug_segments", True):
             panel = self._panel("segment", seg, level)
-            composite(frame_bgr, panel, place_in_corner(self.style, panel.size, avoid, ("tl", "tr", "bl", "br")))
+            composite(frame_bgr, panel, self.layout.place("debug", panel.size))
 
         if self.elements.get("status_tag", True):
-            tag = self._panel("status", seg, self.FADE_LEVELS)  # status tag stays steady
-            composite(frame_bgr, tag, place_in_corner(self.style, tag.size, avoid, ("br", "bl", "tr", "tl")))
+            tag = self._panel("status", seg, self.FADE_LEVELS, idx in self.mapped)  # status tag stays steady
+            composite(frame_bgr, tag, self.layout.place("status", tag.size))
