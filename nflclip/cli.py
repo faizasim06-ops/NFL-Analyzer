@@ -123,6 +123,7 @@ def analyze_cmd(
                f"{sum(t.role == 'off_field' for t in tr.tracks)} off field), "
                f"detector {tr.detector}, stride {tr.detect_stride}")
     fields = {f.segment: f for f in result.field.segments}
+    boards = {r.segment: r for r in result.scoreboard.reads} if result.scoreboard else {}
     for s in result.ingest.segments:
         f = fields.get(s.index)
         fdesc = ""
@@ -130,6 +131,10 @@ def analyze_cmd(
             fdesc = f"  field {f.status.value} {100 * f.mapped_fraction:.0f}%"
             if f.los_x is not None:
                 fdesc += f", LOS x={f.los_x:.1f} yd"
+        sb = boards.get(s.index)
+        if sb is not None and sb.down is not None:
+            dist = "Goal" if sb.goal_to_go else ("inches" if sb.distance == 0 else sb.distance)
+            fdesc += f"  [{sb.down} & {dist}" + (f", Q{sb.quarter} {sb.clock_at_start}" if sb.quarter and sb.clock_at_start else "") + "]"
         typer.echo(
             f"  segment {s.index + 1}: {s.start_s:6.2f}-{s.end_s:6.2f}s  {s.seg_type.value:<11} "
             f"conf {s.type_confidence:.2f}  slowmo {s.slowmo_score:.2f}{'  REPLAY' if s.is_replay else ''}{fdesc}"

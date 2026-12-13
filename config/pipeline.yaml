@@ -370,3 +370,11 @@ scrimmage:
   min_confidence: 0.4
   on_line_yd: 1.5       # players within this of the line count as "on the line"
   on_line_margin: 3     # this many more on the line = full offense confidence
+
+# Score bug reading (nflclip/scoreboard.py): down, distance, quarter, clock, score.
+scoreboard:
+  enabled: true
+  sample_every_s: 1.0     # OCR one frame this often per game segment
+  min_ocr_conf: 0.6       # ignore text the OCR is unsure of
+  min_votes: 2            # a field must be read in at least this many frames ...
+  min_vote_share: 0.5     # ... and agree in at least this share of the frames read

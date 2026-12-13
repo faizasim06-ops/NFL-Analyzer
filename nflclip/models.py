@@ -303,3 +303,26 @@ class FieldResult(_Model):
     length_yd: float
     width_yd: float
     segments: list[FieldSegment] = Field(default_factory=list)
+
+
+class ScoreboardRead(_Model):
+    """What the broadcast score bug said during one camera segment (fields voted over frames).
+
+    A field is None when it wasn't read consistently; ``confidence`` holds vote share x OCR
+    confidence per field that was read.
+    """
+
+    segment: int
+    frames_read: int = 0
+    down: int | None = None
+    distance: int | None = None  # yards to go; 0 = inches
+    goal_to_go: bool | None = None
+    quarter: int | None = None  # 5 = overtime
+    clock_at_start: str | None = None  # game clock at the first frame read in the segment
+    score: tuple[int, int] | None = None  # left team, right team as shown
+    yard_line: str | None = None  # e.g. "SEA 35", when the bug shows it
+    confidence: dict[str, float] = Field(default_factory=dict)
+
+
+class ScoreboardResult(_Model):
+    reads: list[ScoreboardRead] = Field(default_factory=list)

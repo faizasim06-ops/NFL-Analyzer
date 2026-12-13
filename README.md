@@ -140,6 +140,30 @@ later improvement.
 Every frame's homography, its quality and whether it was fitted or carried is in the report (`field_frames`), and
 every track point has `field_x_yd` / `field_y_yd` where the frame is mapped.
 
+## Validation against official NFL tracking
+
+The NFL published official player tracking (10 Hz, from chips in the shoulder pads) for the plays in Kaggle's
+[NFL Health & Safety – Helmet Assignment](https://www.kaggle.com/competitions/nfl-health-and-safety-helmet-assignment)
+competition. `scripts/validate_tracking.py` compares nflclip's output for a clip with that ground truth. It searches
+only for what one clip can't know (the time offset, which way the field runs, the x origin), then measures. Nothing
+in the pipeline is tuned on this data.
+
+Results are not published here yet: the competition data is licensed for competition use, and we are checking
+whether aggregate accuracy numbers may be shared. The script writes them locally (`validation.json`,
+`validation.png`). Known gap: maximum speed is not yet reliable, because identity swaps in piles create short false
+bursts, so speed metrics stay off screen until that is fixed and measured.
+
+To reproduce: `pip install kaggle`, accept the competition rules, set `KAGGLE_API_TOKEN`, then
+`kaggle competitions download -c nfl-health-and-safety-helmet-assignment -f train_player_tracking.csv` and
+`python scripts/validate_tracking.py out_report.json train_player_tracking.csv --game 57583 --play 82`.
+
+## Score bug
+
+`nflclip/scoreboard.py` reads the broadcast score bug with RapidOCR (ONNX, CPU) on one frame per second of each game
+segment: down, distance (or goal to go), quarter, game clock and score. Each field is voted over the segment and kept
+only if it is read consistently, with a confidence. Down and distance are what later milestones need for
+first-down probability and expected points. The yard line is read only when the bug shows it (many don't).
+
 ## Known limitations (Milestone 3)
 
 * Field x is relative (see above), and the near/far sideline can be confused in a two-row fit, which mirrors y.

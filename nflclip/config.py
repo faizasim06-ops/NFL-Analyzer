@@ -346,6 +346,14 @@ class ScrimmageCfg(_Cfg):
     on_line_margin: float
 
 
+class ScoreboardCfg(_Cfg):
+    enabled: bool
+    sample_every_s: float
+    min_ocr_conf: float
+    min_votes: int
+    min_vote_share: float
+
+
 class PipelineConfig(_Cfg):
     ingest: IngestCfg
     export: ExportCfg
@@ -355,6 +363,7 @@ class PipelineConfig(_Cfg):
     teams: TeamsCfg
     field: FieldCfg
     scrimmage: ScrimmageCfg
+    scoreboard: ScoreboardCfg
 
     def fingerprint(self, *sections: str) -> str:
         """Short hash of the given config sections, used as part of cache keys."""
