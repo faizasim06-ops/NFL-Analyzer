@@ -171,7 +171,6 @@ def train(cfg: dict, prepared_dir: Path, runs_dir: Path, name: str, device: str 
         name=name,
         exist_ok=True,
         device=_device(device),
-        single_cls=True,
         plots=True,
         **t,
     )
