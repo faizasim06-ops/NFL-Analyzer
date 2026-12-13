@@ -202,3 +202,66 @@ class VerificationReport(_Model):
     output_audio_streams: int
     audio_duration_diff_s: float | None = None
     problems: list[str] = Field(default_factory=list)
+
+
+# --------------------------------------------------------------------------- #
+# Stages 1-3: detection, tracking, teams
+# --------------------------------------------------------------------------- #
+#
+# Per-frame tables (detections, camera motion, track points) are pandas
+# DataFrames stored as Parquet; their columns are documented here so every
+# stage agrees on them.
+#
+# detections:   frame, segment, x1, y1, x2, y2, conf, on_field, ref_score,
+#               lab_l, lab_a, lab_b, lab_ok, h0..h{N-1} (torso colour histogram)
+# motion:       frame, m00, m01, m02, m10, m11, m12, inliers
+#               (2x3 affine mapping frame-1 pixel coords to frame pixel coords)
+# track_points: segment, track_id, frame, x1, y1, x2, y2, foot_x, foot_y,
+#               conf, detected (bool: False when interpolated)
+
+
+class TrackRole(StrEnum):
+    PLAYER = "player"
+    REFEREE = "referee"
+
+
+class TeamColor(_Model):
+    """A team's colour as learned from jerseys in one segment."""
+
+    team: int  # 0 or 1 within the segment (not linked across segments yet)
+    lab: tuple[float, float, float]  # median jersey colour, CIE Lab (L 0..100)
+    display_rgb: tuple[int, int, int]  # calm display colour derived from `lab`
+    n_tracks: int
+
+
+class TrackSummary(_Model):
+    """One tracked person within one segment."""
+
+    track_id: int  # unique within the clip
+    segment: int
+    start_frame: int
+    end_frame: int  # inclusive
+    n_detected: int  # frames with a real detection (the rest are interpolated)
+    role: TrackRole = TrackRole.PLAYER
+    referee_score: float = 0.0
+    team: int | None = None
+    team_confidence: float = 0.0
+    confidence: float = Field(0.0, description="Mean detection confidence x detection coverage.")
+
+
+class SegmentTracking(_Model):
+    segment: int
+    camera_motion_confidence: float = 0.0
+    teams: list[TeamColor] = Field(default_factory=list)
+    teams_confidence: float = 0.0
+    n_tracks: int = 0
+    note: str = ""
+
+
+class TrackingResult(_Model):
+    """Summary of stages 1-3; per-frame points live in the track_points table."""
+
+    detector: str
+    detect_stride: int
+    segments: list[SegmentTracking] = Field(default_factory=list)
+    tracks: list[TrackSummary] = Field(default_factory=list)

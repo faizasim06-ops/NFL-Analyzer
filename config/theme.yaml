@@ -26,6 +26,7 @@ sizes:
   panel_pad_x: 16
   panel_pad_y: 12
   line_width: 1.75
+  marker_max_aspect: 0.5    # foot marker width <= this x box height (merged pile boxes)
   font_title: 22
   font_body: 18
   font_small: 15
@@ -39,3 +40,5 @@ elements:
   debug_segments: true
   graphics_mask_outline: true
   status_tag: true
+  foot_markers: true
+  debug_track_ids: true     # Milestone 2 debug aid: track ID next to each marker

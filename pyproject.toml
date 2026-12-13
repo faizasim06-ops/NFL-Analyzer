@@ -24,8 +24,8 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# Detection, tracking and pose arrive in Milestone 2; kept optional until then.
-ml = ["ultralytics>=8.4", "supervision>=0.25", "torch>=2.4"]
+# Detection and tracking (Milestone 2+). Optional so Stage 0 runs without PyTorch.
+ml = ["ultralytics>=8.4.200", "torch>=2.4", "lap>=0.5.12", "scikit-learn>=1.5"]
 app = ["streamlit>=1.40"]
 dev = ["pytest>=8", "ruff>=0.6"]
 

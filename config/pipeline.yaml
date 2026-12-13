@@ -112,8 +112,9 @@ ingest:
     threshold: 0.6
 
   graphics_mask:
-    # Sampled frames across the whole clip used to find static pixels.
-    sample_frames: 40
+    # Frames sampled evenly across the clip (kept at analysis size, ~60 KB each); each
+    # camera segment uses the samples that fall inside it.
+    sample_frames: 200
     # A pixel is static when its temporal std dev (0..255) stays below this...
     static_std_max: 6.0
     # ...and it is an edge in at least this fraction of sampled frames.
@@ -148,8 +149,100 @@ export:
   max_pts_diff_frames: 0.5   # max allowed per-frame timestamp drift, in frame intervals
   max_audio_duration_diff_s: 0.05
 
-modes:
+
+detect:
+  # Pretrained COCO "person" detector until the football-specific fine-tune exists.
+  # Weights download automatically on first use into weights_dir (5 MB / 20 MB).
+  weights_dir: weights
   fast:
-    detect_stride: 2
+    model: yolo26n.pt
+    imgsz: 960          # inference size (long side, px). Players in All-22 are ~40-70 px tall at 720p
+    stride: 2           # detect every 2nd frame, interpolate the rest
   quality:
-    detect_stride: 1
+    model: yolo26s.pt
+    imgsz: 1280
+    stride: 1
+  conf: 0.10            # low on purpose: the tracker's two-stage matching uses weak boxes in piles
+  iou: 0.6              # NMS IoU; slightly high so adjacent linemen are not merged
+  batch: 8
+  max_det: 120
+  # Plausible person heights as a fraction of frame height (rejects specks and close-ups of crowd faces).
+  min_box_h_frac: 0.025
+  max_box_h_frac: 0.70
+  # On-field filter: the field region is the largest contiguous field-coloured area, closed
+  # (to fill holes left by players) and convex-hulled. A detection is kept when its foot
+  # point lies inside the hull dilated by this fraction of frame height.
+  field_close_frac: 0.06
+  field_margin_frac: 0.02
+  graphics_overlap_max: 0.5     # drop a box when graphics cover more than this share of it
+  # Fraction of the field mask sampled per segment for the hull (frames).
+  field_mask_frames: 5
+
+referee:
+  # Striped-shirt score from the torso crop (see detect/appearance.py: referee_score).
+  # Each condition is a linear ramp from *_lo to *_hi; the score is their product.
+  torso_x: [0.25, 0.75]          # fraction of box width
+  torso_y: [0.18, 0.50]          # fraction of box height from the top
+  max_saturation: 70             # HSV S (0..255) below which a pixel is black/white/grey
+  dark_max_value: 90
+  bright_min_value: 150
+  achromatic_lo: 0.70            # share of non-grass torso pixels that are grey
+  achromatic_hi: 0.90
+  min_dark_frac: 0.05            # min(dark share, bright share) ramps from here...
+  min_bright_frac: 0.15          # ...to here
+  column_var_lo: 0.15            # vertical-stripe consistency ramps from here...
+  column_var_hi: 0.35            # ...to here
+  threshold: 0.35                # track-level average above which a track is a referee
+
+track:
+  # BoT-SORT (Ultralytics implementation) with our own camera-motion estimate.
+  track_high_thresh: 0.30
+  track_low_thresh: 0.10
+  new_track_thresh: 0.30
+  match_thresh: 0.8
+  lost_buffer_s: 1.0            # keep lost tracks alive this long (seconds)
+  camera_motion:
+    width: 640                  # frames are downscaled to this width for motion estimation
+    max_corners: 400
+    quality_level: 0.01
+    min_distance: 8
+    ransac_px: 2.0              # RANSAC reprojection threshold at `width`
+    min_inliers: 20             # fewer inliers -> assume no motion (and lower confidence)
+  stitch:
+    # Re-link a track that ends to one that starts shortly after nearby, if they look alike.
+    max_gap_s: 1.2
+    max_speed_h_per_s: 6.0      # max plausible movement, in body heights per second
+    min_appearance_sim: 0.80    # cosine similarity of torso colour histograms
+  interpolate_max_gap_s: 0.6    # fill detection gaps up to this long; longer gaps stay empty
+  smooth_window_s: 0.30         # Savitzky-Golay window (seconds) for positions and box size
+  smooth_polyorder: 2
+  min_track_s: 0.5              # drop tracks shorter than this (flicker, false positives)
+
+teams:
+  samples_per_track: 12         # torso crops per track used for its colour
+  torso_x: [0.25, 0.75]
+  torso_y: [0.18, 0.55]
+  min_pixels: 20                # non-grass torso pixels needed for a usable sample
+  min_tracks: 4                 # need at least this many player tracks to learn two teams
+  # A track's team confidence = 1 - d_own / d_other (distances to the two cluster centres
+  # in Lab). Below this the marker is drawn neutral.
+  min_confidence: 0.25
+  # Display colour: the learned jersey colour with its chroma reduced (calmer, consistent)
+  # and its lightness clamped so neither team disappears against grass.
+  display_sat_min: 0.45         # HSV saturation/value bounds for coloured jerseys
+  display_sat_max: 0.70         # (navy must still read as blue, red must not scream)
+  display_val_min: 0.80
+  display_val_max: 0.95
+  # The two teams must stay distinguishable: if their display colours are closer than
+  # this (CIE76 delta E), the lighter one is lightened and the darker one darkened.
+  min_display_delta_e: 25
+  # Black or white jerseys have no usable colour; their team colour then comes from the
+  # coloured trim (pixels with Lab chroma >= accent_chroma_min) if enough is visible,
+  # otherwise a neutral light (white jerseys) or slate (dark jerseys) display colour.
+  jersey_chroma_min: 12
+  accent_chroma_min: 32          # above skin tones (~20-28)
+  accent_min_frac: 0.08
+  light_jersey_l: 50            # L* at or above this with low chroma = white jersey (shaded whites measure ~55)
+  light_jersey_chroma_max: 16   # tinted whites (blue end zone behind, blue numbers) stay below this
+  light_display_rgb: [228, 232, 238]
+  dark_display_rgb: [122, 142, 172]

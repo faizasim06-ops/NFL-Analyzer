@@ -44,7 +44,7 @@ def segments_from_boundaries(clip: ClipInfo, starts: list[tuple[int, str]]) -> l
 
 def run_ingest(path: str, cfg: PipelineConfig, progress: ProgressFn | None = None) -> IngestResult:
     clip = probe_clip(path)
-    df, hists, acc = compute_frame_features(
+    df, hists, samples = compute_frame_features(
         clip, cfg.ingest.analysis_width, cfg.ingest.shots, cfg.ingest.classify,
         cfg.ingest.graphics_mask, progress,
     )
@@ -52,7 +52,7 @@ def run_ingest(path: str, cfg: PipelineConfig, progress: ProgressFn | None = Non
     segments = segments_from_boundaries(clip, [(b.frame, b.kind) for b in bounds])
     classify_segments(segments, df, cfg.ingest.classify, cfg.ingest.slowmo, cfg.ingest.replay)
     graphics = build_graphics_mask(
-        acc, clip.video.display_width, clip.video.display_height, cfg.ingest.graphics_mask
+        samples, segments, clip.video.display_width, clip.video.display_height, cfg.ingest.graphics_mask
     )
     for s in segments:
         log.info(

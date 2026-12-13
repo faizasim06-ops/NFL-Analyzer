@@ -19,12 +19,54 @@ import numpy as np
 
 from nflclip.config import GraphicsMaskCfg
 from nflclip.ingest.features import GraphicsAccumulator
-from nflclip.models import GraphicsMask, Rect
+from nflclip.models import GraphicsMask, Rect, Segment
 
 log = logging.getLogger(__name__)
 
 
 def build_graphics_mask(
+    samples: list[tuple[int, np.ndarray]], segments: list[Segment], display_w: int, display_h: int,
+    cfg: GraphicsMaskCfg,
+) -> GraphicsMask:
+    """Union of the static-graphics boxes found in each camera segment.
+
+    Graphics come and go (a score bug hides during a "TOUCHDOWN" banner), so the
+    static test runs per segment, where the overlay set is stable, and the
+    boxes are merged.
+    """
+    boxes: list[Rect] = []
+    conf = 0.0
+    for seg in segments:
+        acc = GraphicsAccumulator()
+        for f, g in samples:
+            if seg.contains(f):
+                acc.update(g)
+        m = _mask_from_accumulator(acc, display_w, display_h, cfg)
+        boxes.extend(m.boxes)
+        conf = max(conf, m.confidence)
+    return GraphicsMask(width=display_w, height=display_h, boxes=_merge_boxes(boxes), confidence=conf)
+
+
+def _merge_boxes(boxes: list[Rect]) -> list[Rect]:
+    """Merge overlapping rectangles until none overlap."""
+    rects = [(b.x, b.y, b.x + b.w, b.y + b.h) for b in boxes]
+    changed = True
+    while changed:
+        changed = False
+        out: list[tuple[int, int, int, int]] = []
+        for r in rects:
+            for i, o in enumerate(out):
+                if r[0] < o[2] and o[0] < r[2] and r[1] < o[3] and o[1] < r[3]:
+                    out[i] = (min(r[0], o[0]), min(r[1], o[1]), max(r[2], o[2]), max(r[3], o[3]))
+                    changed = True
+                    break
+            else:
+                out.append(r)
+        rects = out
+    return [Rect(x=x0, y=y0, w=x1 - x0, h=y1 - y0) for x0, y0, x1, y1 in rects]
+
+
+def _mask_from_accumulator(
     acc: GraphicsAccumulator, display_w: int, display_h: int, cfg: GraphicsMaskCfg
 ) -> GraphicsMask:
     empty = GraphicsMask(width=display_w, height=display_h)

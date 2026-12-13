@@ -22,15 +22,21 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import pandas as pd
+
 from nflclip import __version__
 from nflclip.config import Mode, PipelineConfig, ThemeConfig, load_pipeline_config, load_theme_config
+from nflclip.detect import DetectionOutput, run_detection
 from nflclip.export.encode import EncodeError, VideoEncoder, mux_audio
 from nflclip.export.verify import assert_verified, verify_output
 from nflclip.ingest import probe_clip, run_ingest, segments_from_boundaries
 from nflclip.ingest.frames import iter_frames
-from nflclip.models import GraphicsMask, IngestResult, VerificationReport
+from nflclip.models import GraphicsMask, IngestResult, TrackingResult, VerificationReport
 from nflclip.render.debug import DebugOverlay
+from nflclip.render.markers import MarkerOverlay
 from nflclip.render.style import Style
+from nflclip.track.postprocess import POINT_COLUMNS
+from nflclip.track.run import run_tracking
 from nflclip.utils.cache import StageCache
 from nflclip.utils.device import detect_device
 from nflclip.utils.hashing import file_sha256
@@ -40,7 +46,7 @@ log = logging.getLogger(__name__)
 #: progress(stage, done, total)
 StageProgress = Callable[[str, int, int], None]
 
-STAGES = ("ingest", "render")
+STAGES = ("ingest", "detect", "render")
 
 
 @dataclass
@@ -60,6 +66,7 @@ class AnalyzeResult:
     report: Path
     verification: VerificationReport
     ingest: IngestResult
+    tracking: TrackingResult
     seconds: float
 
 
@@ -95,6 +102,42 @@ def _ingest_with_fallback(
     return result
 
 
+def _detect_and_track(
+    ingest: IngestResult, cfg: PipelineConfig, mode: Mode, device: str, cache: StageCache,
+    progress: StageProgress | None,
+) -> tuple[pd.DataFrame, TrackingResult]:
+    """Stages 1-3 with caching. On failure, returns no tracks (the video is still produced)."""
+    from nflclip import __version__ as v  # noqa: PLC0415
+
+    dkey = f"{mode}-{cfg.fingerprint('ingest', 'detect', 'referee', 'teams', 'track')}-{v}"
+    dets, motion = cache.load_frame("detections", dkey), cache.load_frame("motion", dkey)
+    meta = cache.load_model("detect_meta", dkey, TrackingResult)
+    try:
+        if dets is None or motion is None or meta is None:
+            det_progress = (lambda d, t: progress("detect", d, t)) if progress else None
+            out = run_detection(ingest, cfg, mode, device, det_progress)
+            cache.save_frame("detections", dkey, out.detections)
+            cache.save_frame("motion", dkey, out.motion)
+            cache.save_model("detect_meta", dkey, TrackingResult(detector=out.detector, detect_stride=out.stride))
+        else:
+            log.info("Detection: using cache")
+            out = DetectionOutput(dets, motion, meta.detector, meta.detect_stride)
+            if progress:
+                progress("detect", 1, 1)
+        points = cache.load_frame("track_points", dkey)
+        tracking = cache.load_model("tracking", dkey, TrackingResult)
+        if points is None or tracking is None:
+            points, tracking = run_tracking(ingest, out, cfg)
+            cache.save_frame("track_points", dkey, points)
+            cache.save_model("tracking", dkey, tracking)
+        return points, tracking
+    except ImportError as exc:
+        log.error("Detection unavailable (%s). Install the ML extras: make setup-ml", exc)
+    except Exception:
+        log.exception("Detection/tracking failed; continuing without tracks")
+    return pd.DataFrame(columns=POINT_COLUMNS), TrackingResult(detector="unavailable", detect_stride=1)
+
+
 def analyze(
     input_path: str | Path,
     output_path: str | Path,
@@ -118,10 +161,14 @@ def analyze(
     ingest = _ingest_with_fallback(input_path, cfg, cache, progress)
     clip = ingest.clip
 
+    # ---- Stages 1-3: detection, tracking, teams ------------------------------
+    points, tracking = _detect_and_track(ingest, cfg, opts.mode, device, cache, progress)
+
     # ---- Render + encode ----------------------------------------------------
     W, H = clip.video.display_width, clip.video.display_height
     style = Style(theme, W, H)
     overlay = DebugOverlay(style, ingest, elements)
+    markers = MarkerOverlay(style, points, tracking, elements)
     with tempfile.TemporaryDirectory(prefix="nflclip_") as tmp:
         video_only = Path(tmp) / "video.mp4"
         n_written = 0
@@ -133,6 +180,7 @@ def analyze(
                         f"Decode mismatch at frame {f.index}: the clip decodes differently on a second pass"
                     )
                 img = f.image.copy() if not f.image.flags.writeable else f.image
+                markers.render(img, f.index)
                 overlay.render(img, f.index)
                 enc.write(img, f.pts)
                 n_written += 1
@@ -154,9 +202,31 @@ def analyze(
         "frame_times_s": [round(t, 6) for t in clip.frame_times_s],
         "segments": [json.loads(s.model_dump_json()) for s in ingest.segments],
         "graphics_mask": json.loads(ingest.graphics.model_dump_json()),
+        "tracking": json.loads(tracking.model_dump_json()),
+        "track_points": _points_for_report(points),
         "verification": json.loads(verification.model_dump_json()),
     }
     report_path.write_text(json.dumps(report, indent=1), encoding="utf-8")
     assert_verified(verification)  # fail loudly, after writing the report for debugging
 
-    return AnalyzeResult(output_path, report_path, verification, ingest, time.perf_counter() - t0)
+    return AnalyzeResult(output_path, report_path, verification, ingest, tracking, time.perf_counter() - t0)
+
+
+def _points_for_report(points: pd.DataFrame) -> dict[str, dict]:
+    """Per track: per-frame pixel positions. Field coordinates (yards) arrive with Milestone 3."""
+    out: dict[str, dict] = {}
+    if points.empty:
+        return out
+    for tid, g in points.groupby("track_id"):
+        g = g.sort_values("frame")
+        out[str(int(tid))] = {
+            "columns": ["frame", "x1", "y1", "x2", "y2", "foot_x", "foot_y", "conf", "detected"],
+            "space": "pixels",
+            "field_yards": None,
+            "rows": [
+                [int(r.frame), round(r.x1, 1), round(r.y1, 1), round(r.x2, 1), round(r.y2, 1), round(r.foot_x, 1),
+                 round(r.foot_y, 1), round(r.conf, 3), bool(r.detected)]
+                for r in g.itertuples()
+            ],
+        }
+    return out
