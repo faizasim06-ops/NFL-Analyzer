@@ -140,6 +140,42 @@ later improvement.
 Every frame's homography, its quality and whether it was fitted or carried is in the report (`field_frames`), and
 every track point has `field_x_yd` / `field_y_yd` where the frame is mapped.
 
+## Public-data models (Milestone 7)
+
+Calibrated models trained only on public nflverse data (play-by-play, participation, FTN charting), with no video
+and no NFL competition tracking data. They supply the probabilities the QB decision analysis needs: expected points
+(and EPA), completion probability, expected YAC, interception-worthy probability, and three pre-snap models
+(run/pass, blitz, man vs zone).
+
+```bash
+make models          # or: python -m nflclip.pubmodels fetch && python -m nflclip.pubmodels train
+```
+
+`fetch` downloads about 240 MB into `data/nflverse/` (git-ignored) and records each file's SHA-256. `train` takes
+under a minute on a laptop CPU, writes fitted models to `out/m7/models/` and the results to
+[`reports/m7/REPORT.md`](reports/m7/REPORT.md) with reliability plots. Runs are deterministic (fixed seed).
+
+Method: whole-season splits (train 2016 to 2023, validation 2024, test 2025), early stopping on held-out training
+games, isotonic calibration fitted on the validation season, a simple baseline for every model, game-level bootstrap
+intervals, and a leakage audit (each model's features come from a whitelist in `config/pubmodels.yaml`; a unit test
+fails if any is an outcome column or, for pre-snap models, anything known only after the snap).
+
+Results on the 2025 test season (full table and caveats in the report):
+
+| Model | Test metric | Baseline | nflfastR (cross-check) |
+| --- | --- | --- | --- |
+| Expected points | log loss 1.206 | 1.413 (bucket averages) | 1.260 |
+| Completion probability | Brier 0.195, ECE 0.014 | 0.211 (air-yards buckets) | log loss within 0.002 |
+| Expected YAC | MAE 3.63 yd | 3.81 yd | RMSE 6.14 vs 6.17 |
+| Interception-worthy | Brier 0.0306 | 0.0309 | none |
+| Pre-snap run/pass | Brier 0.163, ECE 0.017 | 0.206 (down and distance) | log loss 0.489 vs 0.522 |
+| Blitz | Brier 0.135 | 0.141 | none |
+| Man vs zone | Brier 0.197 | 0.211 (team tendency) | none |
+
+All nine models beat their baselines with 95% intervals that exclude zero. Limits: these are play-level models;
+the 2025 season was scored more than once during development (the report lists each run and why); man/zone labels
+drift between seasons, so that model is a tendency with ECE about 0.03.
+
 ## Known limitations (Milestone 3)
 
 * Field x is relative (see above), and the near/far sideline can be confused in a two-row fit, which mirrors y.
@@ -189,3 +225,7 @@ every track point has `field_x_yd` / `field_y_yd` where the frame is mapped.
 
 Code: AGPL-3.0-or-later, because the detection stack (Ultralytics YOLO, from Milestone 2) is AGPL-3.0. Font: Inter,
 SIL Open Font License 1.1 (`assets/fonts/Inter-LICENSE.txt`). No game footage is included in this repository.
+
+Data for the Milestone 7 models is downloaded, not committed: nflverse play-by-play and participation (NFL data
+redistributed by [nflverse](https://github.com/nflverse/nflverse-data)) and FTN charting data (CC BY-SA 4.0,
+© FTN Data, via nflverse). Only fitted metrics and plots are published here.

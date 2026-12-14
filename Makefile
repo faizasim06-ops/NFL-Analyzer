@@ -3,7 +3,7 @@ PYTHON ?= python3.11
 VENV   ?= .venv
 BIN    := $(VENV)/bin
 
-.PHONY: help setup setup-ml test lint synthetic demo helmet lock clean
+.PHONY: help setup setup-ml test lint synthetic demo helmet models lock clean
 
 help:
 	@echo "make setup      Create .venv (Python 3.11) and install pinned dependencies"
@@ -12,6 +12,7 @@ help:
 	@echo "make lint       Run ruff"
 	@echo "make synthetic  Generate synthetic test clips in tests/data/synthetic"
 	@echo "make demo CLIP=path/to/clip.mp4   Analyse one clip into out/"
+	@echo "make models     Download nflverse data (~240 MB) and fit/evaluate the Milestone 7 public-data models"
 	@echo "make helmet     Download the NFL helmet dataset and fine-tune the helmet detector (needs ROBOFLOW_API_KEY)"
 
 setup:
@@ -20,6 +21,11 @@ setup:
 	$(BIN)/pip install --upgrade pip
 	$(BIN)/pip install -r requirements.txt -r requirements-dev.txt
 	$(BIN)/pip install --no-deps -e .
+
+models:
+	$(BIN)/pip install -e ".[models]"
+	$(BIN)/python -m nflclip.pubmodels fetch
+	$(BIN)/python -m nflclip.pubmodels train
 
 setup-ml: setup
 	$(BIN)/pip install -e ".[ml]"

@@ -25,6 +25,7 @@ tests/data/
 *.pt
 *.onnx
 datasets/
+data/
 
 # OS / editors
 .DS_Store

@@ -27,6 +27,8 @@ dependencies = [
 # Detection and tracking (Milestone 2+). Optional so Stage 0 runs without PyTorch.
 ml = ["ultralytics>=8.4.200", "torch>=2.4", "lap>=0.5.12", "scikit-learn>=1.5"]
 app = ["streamlit>=1.40"]
+# Public-data models (Milestone 7): python -m nflclip.pubmodels
+models = ["scikit-learn>=1.5", "matplotlib>=3.8", "joblib>=1.4"]
 dev = ["pytest>=8", "ruff>=0.6"]
 
 [project.scripts]
