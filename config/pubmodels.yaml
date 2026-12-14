@@ -1,0 +1,116 @@
+# Milestone 7: public-data models (expected points, completion, xYAC,
+# interception-worthy, pre-snap run/pass, blitz, man/zone).
+# Loaded by nflclip/pubmodels/config.py. Every tunable number lives here.
+#
+# Data: nflverse releases (github.com/nflverse/nflverse-data). Play-by-play and
+# participation are NFL data redistributed by nflverse; FTN charting is
+# CC BY-SA 4.0, (c) FTN Data, via nflverse. We publish models and metrics only,
+# never the raw tables. No NFL competition tracking data is used anywhere.
+
+data:
+  dir: data/nflverse          # relative to the repo root; git-ignored
+  release_url: https://github.com/nflverse/nflverse-data/releases/download
+  pbp_seasons: [2016, 2025]   # inclusive
+  ftn_seasons: [2022, 2025]   # FTN charting starts in 2022
+
+# Whole seasons only, so no game ever appears in two splits. The test season is
+# scored once per model, after every choice below was fixed on validation.
+splits:
+  train: [2016, 2023]
+  valid: [2024, 2024]
+  test: [2025, 2025]
+  ftn_train: [2022, 2023]     # models that need FTN columns
+  coverage_train: [2018, 2023]  # man/zone labels start in 2018
+
+seed: 20261213
+
+# Gradient boosting (scikit-learn HistGradientBoosting). Early stopping uses
+# `validation_fraction` of whole TRAINING games, never the validation season.
+gbm:
+  learning_rate: 0.05
+  max_iter: 1500
+  max_leaf_nodes: 31
+  min_samples_leaf: 200
+  l2_regularization: 1.0
+  validation_fraction: 0.1
+  n_iter_no_change: 30
+
+# Post-hoc calibration: isotonic regression fitted on the validation season,
+# kept only if it lowers validation log loss.
+calibration:
+  method: isotonic
+  min_gain_logloss: 0.0
+
+metrics:
+  reliability_bins: 10        # equal-count bins for ECE and reliability plots
+  bootstrap_reps: 1000        # resamples of whole games for 95% intervals
+  ece_max: 0.02               # acceptance: completion and run/pass
+
+# Expected points. Classes are the next score in the same half, from the
+# offense's point of view.
+ep:
+  classes: [opp_td, opp_fg, opp_safety, no_score, safety, fg, td]
+  points: [-7.0, -3.0, -2.0, 0.0, 2.0, 3.0, 7.0]
+  # Baseline: average next-score points per situation bucket.
+  baseline_yardline_bins: [0, 5, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100]
+  baseline_ydstogo_bins: [0, 3, 6, 10, 100]
+
+# Air-yards buckets for the completion, xYAC and interception baselines.
+air_yards_bins: [-20, -5, 0, 5, 10, 15, 20, 30, 40, 100]
+ydstogo_bins: [0, 2, 4, 7, 10, 100]
+
+# Leakage audit. Each model may use ONLY the columns listed here; a unit test
+# fails if any of them is also in `blocked`, and training asserts it at run time.
+# "At release" models may use what is known when the ball leaves the QB's hand.
+features:
+  ep: [down, ydstogo, yardline_100, half_seconds_remaining, qtr, goal_to_go,
+       posteam_timeouts_remaining, defteam_timeouts_remaining, score_differential,
+       roof_closed]
+  completion: [air_yards, pass_location, yardline_100, down, ydstogo, air_minus_togo,
+               half_seconds_remaining, score_differential, was_pressure, shotgun,
+               roof_closed, wind]
+  completion_ftn: [air_yards, pass_location, yardline_100, down, ydstogo, air_minus_togo,
+                   half_seconds_remaining, score_differential, was_pressure, shotgun,
+                   roof_closed, wind, is_play_action, is_screen_pass, is_qb_out_of_pocket,
+                   n_blitzers, n_pass_rushers, qb_location]
+  xyac: [air_yards, pass_location, yardline_100, down, ydstogo, air_minus_togo,
+         half_seconds_remaining, score_differential, shotgun, roof_closed]
+  xyac_ftn: [air_yards, pass_location, yardline_100, down, ydstogo, air_minus_togo,
+             half_seconds_remaining, score_differential, shotgun, roof_closed,
+             is_play_action, is_screen_pass, is_qb_out_of_pocket, n_blitzers]
+  int_worthy: [air_yards, pass_location, yardline_100, down, ydstogo, air_minus_togo,
+               half_seconds_remaining, score_differential, was_pressure, shotgun,
+               is_play_action, is_screen_pass, is_qb_out_of_pocket, n_blitzers,
+               n_pass_rushers, qb_location]
+  # Pre-snap models: only what is visible or known before the snap.
+  run_pass: [down, ydstogo, yardline_100, half_seconds_remaining, qtr, score_differential,
+             posteam_timeouts_remaining, defteam_timeouts_remaining, goal_to_go,
+             shotgun, no_huddle, qb_align, n_rb, n_te, n_wr, defenders_in_box,
+             n_dl, n_lb, n_db, spread_line_pos, total_line]
+  blitz: [down, ydstogo, yardline_100, half_seconds_remaining, qtr, score_differential,
+          goal_to_go, shotgun, no_huddle, qb_align, n_rb, n_te, n_wr, defenders_in_box,
+          n_dl, n_lb, n_db, n_offense_backfield, is_motion, def_blitz_rate_prior]
+  man_zone: [down, ydstogo, yardline_100, half_seconds_remaining, qtr, score_differential,
+             goal_to_go, shotgun, no_huddle, qb_align, n_rb, n_te, n_wr, defenders_in_box,
+             n_dl, n_lb, n_db, def_man_rate_prior]
+
+# Columns that reveal the result, or that are only known after the snap (or after
+# release for the at-release models). None may ever appear in a feature list.
+blocked:
+  all: [yards_gained, epa, wpa, complete_pass, incomplete_pass, interception, touchdown,
+        first_down, success, yards_after_catch, passing_yards, receiving_yards,
+        is_catchable_ball, is_contested_ball, is_created_reception, is_drop,
+        is_throw_away, is_interception_worthy, read_thrown, cp, cpoe, xpass, pass_oe,
+        ep, wp, xyac_mean_yardage, xyac_median_yardage, sack, qb_scramble, fumble, qb_hit]
+  presnap: [air_yards, pass_location, pass_length, run_location, run_gap,
+            number_of_pass_rushers, n_pass_rushers, n_blitzers, was_pressure,
+            time_to_throw, ngs_air_yards, route, is_play_action, is_rpo,
+            is_screen_pass, is_qb_out_of_pocket, is_trick_play, qb_dropback,
+            defense_man_zone_type, defense_coverage_type,
+            pass_attempt, rush_attempt, play_type]
+
+# Tendency priors (pre-snap): the league's rate over EARLIER weeks of the same
+# season (week 1: last season's rate), and a defense's rate over its earlier
+# games, shrunk toward that league rate with `shrink_plays` pseudo-plays.
+team_prior:
+  shrink_plays: 150
